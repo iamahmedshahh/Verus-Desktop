@@ -173,8 +173,8 @@ importers:
         specifier: git+https://github.com/VerusCoin/verus-wallet-endpoints.git
         version: https://codeload.github.com/VerusCoin/verus-wallet-endpoints/tar.gz/bb461a671c06aa1dcacca813eefb768b0ee7e91e
       verus_bridgekeeper:
-        specifier: git+https://github.com/VerusCoin/verusbridgekeeper.git#9084dc3f4fb3263040e808177c92ca70ea63de3a
-        version: https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/9084dc3f4fb3263040e808177c92ca70ea63de3a(bufferutil@4.1.0)(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)(utf-8-validate@5.0.10)
+        specifier: git+https://github.com/VerusCoin/verusbridgekeeper.git#74505c1f0df63b4ebd2a48e0fa4a63423f618689
+        version: https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/74505c1f0df63b4ebd2a48e0fa4a63423f618689(bufferutil@4.1.0)(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)(utf-8-validate@5.0.10)
       verusd-rpc-ts-client:
         specifier: git+https://github.com/VerusCoin/verusd-rpc-ts-client.git#f3dcd552d6940422e875f8f657ee3d8e2097b37b
         version: https://codeload.github.com/VerusCoin/verusd-rpc-ts-client/tar.gz/f3dcd552d6940422e875f8f657ee3d8e2097b37b(debug@2.6.9(supports-color@7.2.0))
@@ -2269,6 +2269,9 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
+  json-bigint@1.0.0:
+    resolution: {integrity: sha512-SiPv/8VpZuWbvLSMtTDU8hEfrZWg/mH/nV/b4o0CYbSxu1UIQPLdwKOCIyLQX+VIPO5vrLX3i8qtqFyhdPSUSQ==}
+
   json-buffer@3.0.1:
     resolution: {integrity: sha512-4bV5BfR2mqfQTJm+V5tPPdf+ZpuhiIvTuAB5g8kcrXOZpTT/QwwVRWBywX1ozr6lEuPdbHxwaJlm9G6mI2sfSQ==}
 
@@ -3575,6 +3578,10 @@ packages:
     resolution: {integrity: sha512-veufcmxri4e3XSrT0xwfUR7kguIkaxBeosDg00yDWhk49wdwkSUrvvsm7nc75e1PUyvIeZj6nS8VQRYz2/S4Xg==}
     engines: {node: '>=0.6.0'}
 
+  verus-typescript-primitives@https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e:
+    resolution: {gitHosted: true, integrity: sha512-YeI3Dei5PKJ3Y8ChKBZYQIpTybMhsERn48zTJd+2/KEmRbwxW9jpux8BmgT1BdjjrdDtbjv2ppPt7O53v2fdtA==, tarball: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e}
+    version: 1.0.0
+
   verus-typescript-primitives@https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/d5e3068021cfa83e3aae489403f4d63aad0c1a6c:
     resolution: {gitHosted: true, integrity: sha512-ZtefuNkknVMRvs8vMDiORh5WVyQljlpxZBPAStiAjhkteomNFNfnCCL2C+O7H/LwNsqwe+rM1VSAmQRJIbMavA==, tarball: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/d5e3068021cfa83e3aae489403f4d63aad0c1a6c}
     version: 1.0.0
@@ -3583,9 +3590,10 @@ packages:
     resolution: {gitHosted: true, integrity: sha512-4mOfEplub+MTSd7pQGP1qLuHf/QRzphJ7VM4V9TFIDzIzoopcaNKeKpswbeOmf389Xzqv/SGyIfGcpgJyZtryg==, tarball: https://codeload.github.com/VerusCoin/verus-wallet-endpoints/tar.gz/bb461a671c06aa1dcacca813eefb768b0ee7e91e}
     version: 1.0.0
 
-  verus_bridgekeeper@https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/9084dc3f4fb3263040e808177c92ca70ea63de3a:
-    resolution: {gitHosted: true, integrity: sha512-NkBxkttM5Ml25MHq413mN24/4oyprqUi5OA29AsP4JS4FGXZHHEA+q9n4aAUyOMHq+4livy3l95C6xzfIBaiPw==, tarball: https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/9084dc3f4fb3263040e808177c92ca70ea63de3a}
-    version: 1.0.7
+  verus_bridgekeeper@https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/74505c1f0df63b4ebd2a48e0fa4a63423f618689:
+    resolution: {gitHosted: true, integrity: sha512-IeOn5pkgGV/6tLXi298DZ4y6j5jc8pxfG46CgQ9vCOtQEAfjRHiWeJCNi/w9ktz6Wog6oYq+XBAtfiGR3AgH4w==, tarball: https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/74505c1f0df63b4ebd2a48e0fa4a63423f618689}
+    version: 1.0.8
+    engines: {node: '>=20'}
 
   verusd-rpc-ts-client@https://codeload.github.com/VerusCoin/verusd-rpc-ts-client/tar.gz/f3dcd552d6940422e875f8f657ee3d8e2097b37b:
     resolution: {gitHosted: true, integrity: sha512-qplcZnFHB1qcNL7026QTcBG6Wgd7plP6mNwK5TzqJt3jBsuB725ntGILgX+0nTxbux3+1leer/aoQp24KIX+Fw==, tarball: https://codeload.github.com/VerusCoin/verusd-rpc-ts-client/tar.gz/f3dcd552d6940422e875f8f657ee3d8e2097b37b}
@@ -3891,7 +3899,7 @@ snapshots:
       safe-buffer: 5.0.1
       typeforce: 1.11.3
       varuint-bitcoin: 1.0.4
-      verus-typescript-primitives: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/d5e3068021cfa83e3aae489403f4d63aad0c1a6c
+      verus-typescript-primitives: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e
       wif: 2.0.1
     transitivePeerDependencies:
       - supports-color
@@ -3915,7 +3923,7 @@ snapshots:
       safe-buffer: 5.0.1
       typeforce: 1.11.3
       varuint-bitcoin: 1.0.4
-      verus-typescript-primitives: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/d5e3068021cfa83e3aae489403f4d63aad0c1a6c
+      verus-typescript-primitives: https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e
       wif: 2.0.1
     optionalDependencies:
       secp256k1: 3.8.1
@@ -6767,6 +6775,10 @@ snapshots:
 
   jsesc@3.1.0: {}
 
+  json-bigint@1.0.0:
+    dependencies:
+      bignumber.js: 9.3.1
+
   json-buffer@3.0.1: {}
 
   json-schema-traverse@0.4.1: {}
@@ -8112,6 +8124,15 @@ snapshots:
       extsprintf: 1.4.1
     optional: true
 
+  verus-typescript-primitives@https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/4e086099d9f0ee91e198c890a06b6caff046052e:
+    dependencies:
+      base64url: 3.0.1
+      bech32: 2.0.0
+      blake2b: https://codeload.github.com/VerusCoin/blake2b/tar.gz/578dc12b7b68a3ce76d1e1add1402b28a5890a6b
+      bn.js: 4.12.3
+      bs58check: 2.0.0
+      create-hash: 1.2.0
+
   verus-typescript-primitives@https://codeload.github.com/VerusCoin/verus-typescript-primitives/tar.gz/d5e3068021cfa83e3aae489403f4d63aad0c1a6c:
     dependencies:
       base64url: 3.0.1
@@ -8123,7 +8144,7 @@ snapshots:
 
   verus-wallet-endpoints@https://codeload.github.com/VerusCoin/verus-wallet-endpoints/tar.gz/bb461a671c06aa1dcacca813eefb768b0ee7e91e: {}
 
-  verus_bridgekeeper@https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/9084dc3f4fb3263040e808177c92ca70ea63de3a(bufferutil@4.1.0)(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)(utf-8-validate@5.0.10):
+  verus_bridgekeeper@https://codeload.github.com/VerusCoin/verusbridgekeeper/tar.gz/74505c1f0df63b4ebd2a48e0fa4a63423f618689(bufferutil@4.1.0)(debug@2.6.9(supports-color@7.2.0))(supports-color@7.2.0)(utf-8-validate@5.0.10):
     dependencies:
       async: 2.6.4
       axios: 0.25.0(debug@2.6.9(supports-color@7.2.0))
@@ -8132,6 +8153,7 @@ snapshots:
       blake2b-wasm: https://codeload.github.com/michaeltout/blake2b-wasm/tar.gz/a16070b30bb8d8aee670f0c69b642913eca79998
       ethers: 5.1.0(bufferutil@4.1.0)(utf-8-validate@5.0.10)
       ini: 1.3.8
+      json-bigint: 1.0.0
       long: 5.2.0
       react-native-cache: https://codeload.github.com/michaeltout/react-native-cache/tar.gz/f8c1a72b50177aa93de5e8c329b1523409505dd6
       web3: 1.10.0(bufferutil@4.1.0)(supports-color@7.2.0)(utf-8-validate@5.0.10)
