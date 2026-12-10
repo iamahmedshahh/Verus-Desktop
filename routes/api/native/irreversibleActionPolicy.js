@@ -4,6 +4,7 @@ const { createHash } = require("crypto");
 const { escapeInvisibleCharacters } = require("./terminalRpcSecurity");
 const { AUTHORIZATION_SCOPES } = require("./nativeAuthorization");
 const nativeSecurity = require("./security");
+const { AppEncryptionRequestDetails, GenericResponse } = require("verus-typescript-primitives");
 
 const IRREVERSIBLE_AUTH_SETTING = "requireNativeAuthForIrreversibleActions";
 const MAIN_APPLICATION_ID = "VERUS_DESKTOP_MAIN";
@@ -15,7 +16,7 @@ const MAX_DISPLAY_DEPTH = 6;
 const MAX_DISPLAY_JSON = 12 * 1024;
 
 const SECRET_PROPERTY = /(?:^|_)(?:key|privatekey|privkey|password|passphrase|salt|secret|seed|wif)(?:$|_)/i;
-const OPAQUE_CONTENT_PROPERTY = /^(?:contentmap|data|memo|opreturn)$/i;
+const OPAQUE_CONTENT_PROPERTY = /^(?:contentmap|contentmultimap|data|memo|opreturn)$/i;
 
 const isSecretProperty = (property) => {
   if (SECRET_PROPERTY.test(property)) return true;
@@ -45,6 +46,14 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   "/native/verusid/giftcard/fund_spendable_key": spec("Fund a gift card", [
     "chainTicker", "address", "funds", "identities",
   ]),
+  // The link, request and password are left out, like fund_spendable_key: the request holds the
+  // card's key. The route refuses unless the card still holds exactly expectedCurrencies.
+  "/native/verusid/generic/claim_spendable_key": spec("Claim a gift card", [
+    "chainTicker", "expectedCurrencies", "destinationAddress", "privateAddress", "detailIndex",
+  ], {
+    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    alwaysRestrictCaller: true,
+  }),
   // The request is left out: only these fields are paid, after the route checks them against it.
   "/native/verusid/generic/pay_veruspay_invoice": spec("Pay a VerusPay invoice", [
     "chainTicker", "currency", "currencyId", "amount", "destination", "address", "tag", "source",
@@ -76,6 +85,24 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     "chainTicker", "name", "primaryaddresses", "minimumsignatures", "contentmap",
     "revocationauthority", "recoveryauthority", "privateaddress",
   ]),
+  "/native/verusid/generic/execute_app_encryption_request": spec(
+    "Give an app its own encryption keys",
+    ["chainTicker", "fromID", "toID", "detailJSON"],
+    {
+      detailFormat: "app-encryption",
+      allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+      alwaysRestrictCaller: true,
+    }
+  ),
+  "/native/verusid/identity/execute_identity_update_request": spec(
+    "Update an identity on-chain from a request",
+    ["chainTicker", "detailJSON"],
+    {
+      detailFormat: "identity-update",
+      allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+      alwaysRestrictCaller: true,
+    }
+  ),
   "/native/setidentitytimelock": spec("Change an identity timelock on-chain", [
     "chain", "identity", "lock",
   ]),
@@ -91,11 +118,28 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   "/native/sign_file": spec("Create a wallet-authority file signature", [
     "chainTicker", "address", "data", "cursig",
   ], { signingOnly: true }),
+  // Internal signing (sign_response, app encryption) calls api.native.sign_data directly.
+  "/native/sign_data": spec("Create a wallet-authority data signature", [
+    "chainTicker", "params",
+  ], {
+    signingOnly: true,
+    detailFormat: "sign-data",
+    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    alwaysRestrictCaller: true,
+  }),
   "/native/verusid/login/sign_response": spec("Sign a VerusID login consent response", [
     "response",
   ], {
     signingOnly: true,
     detailFormat: "login-consent-response",
+    allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
+    alwaysRestrictCaller: true,
+  }),
+  "/native/verusid/generic/sign_generic_response": spec("Sign a VerusID generic response", [
+    "chainTicker", "response",
+  ], {
+    signingOnly: true,
+    detailFormat: "generic-response",
     allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
@@ -116,6 +160,12 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
     "chainTicker", "infuraLink", "ethContract",
   ]),
 });
+
+// The consent window may only sign a response to its focused pending request.
+const PENDING_RESPONSE_ROUTES = new Set([
+  "/native/verusid/login/sign_response",
+  "/native/verusid/generic/sign_generic_response",
+]);
 
 const ALWAYS_AUTHORIZED_ROUTE_SPECS = Object.freeze({
   "/native/exportwallet": spec("Export unencrypted wallet private keys", [
@@ -364,6 +414,142 @@ const formatLoginConsentDetails = (body, failOnTruncation) => {
   });
 };
 
+const MAX_SHOWN_MESSAGE_CHARS = 400;
+const PRINTABLE_TEXT = /^[\x20-\x7e\t\r\n]*$/;
+const SHOWN_SIGN_DATA_PARAMS = new Set([
+  "address", "message", "messagehex", "datahash", "encrypttoaddress",
+]);
+
+// messagehex is shown as text when it is plain text, and always by size and SHA-256, so the
+// prompt never needs the raw hex. Any other signdata parameter is named, and covered by the
+// payload fingerprint.
+const formatSignDataDetails = (body, failOnTruncation) => {
+  const params = isPlainObject(body.params) ? body.params : {};
+  const summary = addPresentFields({}, body, [["chainTicker", "chainTicker"]]);
+  addPresentFields(summary, params, [
+    ["signingAddress", "address"],
+    ["dataHash", "datahash"],
+    ["encryptToAddress", "encrypttoaddress"],
+  ]);
+
+  const shownText = (text) => text.length <= MAX_SHOWN_MESSAGE_CHARS
+    ? text
+    : `${text.slice(0, MAX_SHOWN_MESSAGE_CHARS)}... (first ${MAX_SHOWN_MESSAGE_CHARS} of ${text.length} characters)`;
+
+  if (typeof params.message === "string") summary.message = shownText(params.message);
+  if (typeof params.messagehex === "string") {
+    if (!/^(?:[0-9a-f]{2})*$/i.test(params.messagehex)) {
+      throw new TypeError("signdata messagehex is not valid hex");
+    }
+    const bytes = Buffer.from(params.messagehex, "hex");
+    const text = bytes.toString("utf8");
+    summary.messageBytes = bytes.length;
+    summary.messageSha256 = createHash("sha256").update(bytes).digest("hex");
+    if (PRINTABLE_TEXT.test(text) && Buffer.from(text, "utf8").equals(bytes)) {
+      summary.messageText = shownText(text);
+    }
+  }
+
+  const otherParams = Object.keys(params).filter((key) => !SHOWN_SIGN_DATA_PARAMS.has(key));
+  if (otherParams.length > 0) summary.otherParams = otherParams.sort();
+  summary.canonicalPayloadFingerprint = createCanonicalPayloadFingerprint(body);
+
+  return formatActionDetails(summary, [], {
+    failOnTruncation,
+    maxArray: Number.MAX_SAFE_INTEGER,
+    maxDepth: 20,
+    maxNodes: 10000,
+  });
+};
+
+// Shows what the update changes. Content is listed by key, not value, so a large update still
+// fits the prompt; the payload fingerprint covers all of it.
+const formatIdentityUpdateDetails = (body, failOnTruncation) => {
+  const detail = isPlainObject(body.detailJSON) ? body.detailJSON : {};
+  const identity = isPlainObject(detail.identity) ? detail.identity : {};
+  const summary = addPresentFields({}, body, [["chainTicker", "chainTicker"]]);
+  addPresentFields(summary, detail, [["systemId", "systemid"], ["expiryHeight", "expiryheight"]]);
+  summary.identity = addPresentFields({}, identity, [
+    ["name", "name"],
+    ["parent", "parent"],
+    ["identityAddress", "identityaddress"],
+    ["primaryAddresses", "primaryaddresses"],
+    ["minimumSignatures", "minimumsignatures"],
+    ["revocationAuthority", "revocationauthority"],
+    ["recoveryAuthority", "recoveryauthority"],
+    ["privateAddress", "privateaddress"],
+    ["timelock", "timelock"],
+    ["flags", "flags"],
+  ]);
+  summary.changedFields = Object.keys(identity).sort();
+  for (const [shownName, field] of [["contentKeys", "contentmultimap"], ["contentMapKeys", "contentmap"]]) {
+    if (isPlainObject(identity[field])) summary[shownName] = Object.keys(identity[field]).sort();
+  }
+  if (isPlainObject(detail.signdatamap)) {
+    summary.signedDataKeys = Object.keys(detail.signdatamap).sort();
+  }
+  summary.canonicalPayloadFingerprint = createCanonicalPayloadFingerprint(body);
+
+  return formatActionDetails(summary, [], {
+    failOnTruncation,
+    maxArray: Number.MAX_SAFE_INTEGER,
+    maxDepth: 20,
+    maxNodes: 10000,
+  });
+};
+
+// The response arrives as hex; a response that does not parse is refused before any prompt.
+// Without one there is nothing to sign, and the route itself fails after the prompt.
+const formatGenericResponseDetails = (body, failOnTruncation) => {
+  const response = new GenericResponse();
+  if (typeof body.response === "string") {
+    if (!/^(?:[0-9a-f]{2})+$/i.test(body.response)) {
+      throw new TypeError("Generic response is not valid hex");
+    }
+    response.fromBuffer(Buffer.from(body.response, "hex"));
+  }
+  const summary = addPresentFields({}, body, [["chainTicker", "chainTicker"]]);
+  summary.signingIdentity = response.signature
+    ? response.signature.identityID.toIAddress()
+    : "Missing";
+  summary.requestHash = response.requestHash ? response.requestHash.toString("hex") : "Missing";
+  summary.detailCount = Array.isArray(response.details) ? response.details.length : 0;
+  summary.canonicalPayloadFingerprint = createCanonicalPayloadFingerprint(body);
+
+  return formatActionDetails(summary, [], {
+    failOnTruncation,
+    maxArray: Number.MAX_SAFE_INTEGER,
+    maxDepth: 20,
+    maxNodes: 10000,
+  });
+};
+
+// Read the request the same way the route does, so the prompt shows what will be derived and
+// where the sealed keys go. A request that does not parse is refused before any prompt.
+const formatAppEncryptionDetails = (body, failOnTruncation) => {
+  const summary = addPresentFields({}, body, [
+    ["chainTicker", "chainTicker"],
+    ["yourIdentity", "fromID"],
+    ["appScope", "toID"],
+  ]);
+  if (body.detailJSON != null) {
+    const detail = AppEncryptionRequestDetails.fromJson(body.detailJSON);
+    summary.keyNumber = detail.derivationNumber.toString();
+    summary.spendingKeyIncluded = detail.returnESK(detail.flags) ? "Yes" : "No";
+    summary.sealedToAddress = detail.hasEncryptResponseToAddress()
+      ? detail.encryptResponseToAddress.toAddressString()
+      : "Missing";
+  }
+  summary.canonicalPayloadFingerprint = createCanonicalPayloadFingerprint(body);
+
+  return formatActionDetails(summary, [], {
+    failOnTruncation,
+    maxArray: Number.MAX_SAFE_INTEGER,
+    maxDepth: 20,
+    maxNodes: 10000,
+  });
+};
+
 const formatProvisioningDetails = (body, failOnTruncation) => {
   const request = isPlainObject(body.request) ? body.request : null;
   const challenge = request && isPlainObject(request.challenge) ? request.challenge : null;
@@ -412,6 +598,14 @@ const formatRouteActionDetails = (routeSpec, body, failOnTruncation) => {
       return formatSendcurrencyDetails(body, failOnTruncation);
     case "login-consent-response":
       return formatLoginConsentDetails(body, failOnTruncation);
+    case "generic-response":
+      return formatGenericResponseDetails(body, failOnTruncation);
+    case "identity-update":
+      return formatIdentityUpdateDetails(body, failOnTruncation);
+    case "sign-data":
+      return formatSignDataDetails(body, failOnTruncation);
+    case "app-encryption":
+      return formatAppEncryptionDetails(body, failOnTruncation);
     case "provisioning-request":
       return formatProvisioningDetails(body, failOnTruncation);
     default:
@@ -588,7 +782,7 @@ const createApiAuthorizationRequest = (route, payload, context = {}) => {
 
   const irreversibleSpec = IRREVERSIBLE_ROUTE_SPECS[route];
   if (
-    route === "/native/verusid/login/sign_response" &&
+    PENDING_RESPONSE_ROUTES.has(route) &&
     context.callerAppId === LOGIN_CONSENT_APPLICATION_ID &&
     context.loginConsentSessionAvailable !== true
   ) {

@@ -7,7 +7,7 @@ import {primitives, VerusIdInterface} from 'verusid-ts-client';
 import {assertRootSystem, parseGenericRequestHex} from '../../../utils/genericRequest';
 
 import {getRootRpc, IdentityResult, isRAddress, satsToCoins, unwrapRpc} from './daemonHelpers';
-import {discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
+import {CurrencyClaim, discoverSpendableKeyClaims} from './discoverSpendableKeyClaims';
 import {
   AddressUtxo,
   getIdentityFeeUtxos,
@@ -843,6 +843,51 @@ const assertWalletAddress = async (api: any, address: string): Promise<void> => 
   }
 };
 
+// What the consent window showed for the card, and the approval prompt displayed.
+interface ExpectedCurrency {
+  currencyId: string;
+  name: string;
+  amount: string;
+}
+
+// The approval prompt shows expectedCurrencies, so the claim only goes ahead if the card holds
+// exactly that now, same currencies, names and amounts, worked out the same way as discovery.
+const assertExpectedCurrencies = (
+  currencies: CurrencyClaim[],
+  expectedCurrencies: ExpectedCurrency[]
+): void => {
+  const describe = (list: ExpectedCurrency[]) =>
+    JSON.stringify(
+      list
+        .map(({currencyId, name, amount}) => [currencyId, name, amount])
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    );
+  const found = currencies.map(({currencyId, name, satoshis}) => ({
+    currencyId,
+    name,
+    amount: satsToCoins(satoshis),
+  }));
+
+  if (
+    !Array.isArray(expectedCurrencies) ||
+    expectedCurrencies.some(
+      currency =>
+        currency == null ||
+        typeof currency.currencyId !== 'string' ||
+        typeof currency.name !== 'string' ||
+        typeof currency.amount !== 'string'
+    )
+  ) {
+    throw new Error('The amounts to claim are missing.');
+  }
+
+  if (describe(found) !== describe(expectedCurrencies)) {
+    throw new Error(
+      'The gift card balance changed after it was shown. Open the request again to see it.'
+    );
+  }
+};
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default (api: any) => {
   // privateAddress: a z-address sets it on claimed IDs, null removes theirs, undefined keeps it.
@@ -851,7 +896,8 @@ export default (api: any) => {
     detailIndex: number,
     password: string | undefined,
     destinationAddress: string,
-    privateAddress: string | null | undefined
+    privateAddress: string | null | undefined,
+    expectedCurrencies: ExpectedCurrency[]
   ): Promise<{results: ClaimResult[]}> => {
     if (!isRAddress(destinationAddress)) {
       throw new Error('The destination must be a transparent R-address.');
@@ -869,13 +915,14 @@ export default (api: any) => {
     //  scan through the daemon
     const rpc = getRootRpc(api);
     const verusId = new VerusIdInterface(ROOT_SYSTEM_ID, '', undefined, rpc.rpcRequestOverride);
-    const {utxos, identities} = await discoverSpendableKeyClaims(
+    const {utxos, currencies, identities} = await discoverSpendableKeyClaims(
       rpc,
       ROOT_SYSTEM_ID,
       ROOT_SYSTEM_NAME,
       keys.pub,
       getIdentityLookupRpc()
     );
+    assertExpectedCurrencies(currencies, expectedCurrencies);
     const transactions = await preflightSpendableKeyClaim({
       rpc,
       verusId,
@@ -901,8 +948,15 @@ export default (api: any) => {
     '/native/verusid/generic/claim_spendable_key',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
-      const {chainTicker, request, detailIndex, password, destinationAddress, privateAddress} =
-        req.body;
+      const {
+        chainTicker,
+        request,
+        detailIndex,
+        password,
+        destinationAddress,
+        privateAddress,
+        expectedCurrencies,
+      } = req.body;
 
       try {
         assertRootSystem(chainTicker, 'spendable key');
@@ -912,7 +966,8 @@ export default (api: any) => {
           detailIndex,
           password,
           destinationAddress,
-          privateAddress
+          privateAddress,
+          expectedCurrencies
         );
 
         res.send(

@@ -20,16 +20,30 @@ export default (api: any) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api.setPost('/native/verusid/generic/sign_generic_response', async (req: any, res: any) => {
     const {chainTicker, response} = req.body;
-
-    // The response comes in as a hex string of the buffer representation.
-    const genericResponse = new GenericResponse();
-    genericResponse.fromBuffer(Buffer.from(response, 'hex'));
+    let pendingClaim = null;
 
     try {
+      // Same rule as the v1 sign_response: the consent window can only sign the answer to the
+      // focused request it was opened for, once.
+      if (req.api_header && req.api_header.app_id === 'VERUS_LOGIN_CONSENT_UI') {
+        if (
+          api.loginConsentUi == null ||
+          typeof api.loginConsentUi.beginPendingGenericResponse !== 'function'
+        ) {
+          throw new Error('Login-consent session validation is unavailable');
+        }
+        pendingClaim = api.loginConsentUi.beginPendingGenericResponse(response);
+      }
+
+      // The response comes in as a hex string of the buffer representation.
+      const genericResponse = new GenericResponse();
+      genericResponse.fromBuffer(Buffer.from(response, 'hex'));
+
       const signedResponse = await api.native.verusid.generic.sign_response(
         chainTicker,
         genericResponse
       );
+      if (pendingClaim != null) pendingClaim.consume();
       res.send(
         JSON.stringify({
           msg: 'success',
@@ -37,6 +51,7 @@ export default (api: any) => {
         })
       );
     } catch (e) {
+      if (pendingClaim != null) pendingClaim.release();
       const message = e instanceof Error ? e.message : String(e);
       res.send(
         JSON.stringify({

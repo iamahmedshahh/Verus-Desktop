@@ -1,4 +1,7 @@
-import {AppEncryptionRequestDetails} from 'verus-typescript-primitives';
+import {
+  AppEncryptionRequestDetails,
+  AppEncryptionResponseDetails,
+} from 'verus-typescript-primitives';
 
 import {ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 
@@ -85,17 +88,47 @@ export default (api: any) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
       const {chainTicker, detailJSON, fromID, toID} = req.body;
+      let pendingDetail = null;
 
       try {
+        // The consent window may only get keys its focused request asks for, once.
+        pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'app-encryption', detailJSON);
         const detail = AppEncryptionRequestDetails.fromJson(detailJSON);
 
-        const result = await api.native.verusid.generic.execute_app_encryption_request(
+        // Like Verus Mobile, the keys only ever leave encrypted to the request's own address.
+        if (!detail.hasEncryptResponseToAddress()) {
+          throw new Error('App encryption requests must specify encryptResponseToAddress.');
+        }
+
+        const keys = await api.native.verusid.generic.execute_app_encryption_request(
           chainTicker,
           detail,
           fromID,
           toID
         );
 
+        const responseDetail = AppEncryptionResponseDetails.fromJson({
+          version: 1,
+          incomingviewingkey: keys.incomingViewingKey,
+          extendedviewingkey: keys.extendedViewingKey,
+          address: keys.address,
+          extendedspendingkey: keys.extendedSpendingKey,
+        });
+
+        // fromJson can't take the CompactIAddressObject, so the request ID is set after.
+        if (detail.requestID) {
+          responseDetail.requestID = detail.requestID;
+          responseDetail.toggleContainsRequestID();
+        }
+
+        const result = await api.native.verusid.generic.encrypt_app_encryption_response(
+          chainTicker,
+          responseDetail,
+          fromID,
+          detail.encryptResponseToAddress.toAddressString()
+        );
+
+        pendingDetail?.consume();
         res.send(
           JSON.stringify({
             msg: 'success',
@@ -103,6 +136,7 @@ export default (api: any) => {
           })
         );
       } catch (e) {
+        pendingDetail?.release();
         const message = e instanceof Error ? e.message : String(e);
         res.send(
           JSON.stringify({
@@ -112,7 +146,7 @@ export default (api: any) => {
         );
       }
     },
-    // The result holds app keys, so it only travels encrypted, like the gift card routes.
+    // The result is already encrypted to the app; transport encryption stays like the gift card routes.
     true
   );
 

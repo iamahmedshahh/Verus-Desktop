@@ -3,6 +3,10 @@ import {IdentityUpdateRequestDetails} from 'verus-typescript-primitives';
 import {encryptCredentialsInContentMultiMap} from '../../../utils/credentials/encryptCredentials';
 import {ZGetEncryptionAddressArgs, ZGetEncryptionAddressResult} from '../../zgetencryptionaddress';
 
+// identityUpdatePolicy.js uses module.exports, so it can only be required.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {assertSingleSignatureIdentity} = require('../../identityUpdatePolicy');
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 module.exports = (api: any) => {
   api.native.verusid.identity.execute_identity_update_request = async (
@@ -26,6 +30,9 @@ module.exports = (api: any) => {
     if (!identity) {
       throw new Error(`No identity found for ${address}.`);
     }
+
+    // Same rule as update_id: Desktop only changes single-signature identities.
+    assertSingleSignatureIdentity(identity.identity);
 
     const zaddress = identity.identity.privateaddress;
 
@@ -56,7 +63,13 @@ module.exports = (api: any) => {
       );
     }
 
-    const txid = await api.native.update_identity(coin, detail.toCLIJson());
+    const jsonidentity = detail.toCLIJson();
+    const changedFields = Object.fromEntries(
+      Object.entries(jsonidentity).filter(([, value]) => value !== undefined)
+    );
+    assertSingleSignatureIdentity({...identity.identity, ...changedFields});
+
+    const txid = await api.native.update_identity(coin, jsonidentity);
 
     return {txid: txid};
   };
@@ -66,20 +79,26 @@ module.exports = (api: any) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
       const {chainTicker, detailJSON} = req.body;
+      let pendingDetail = null;
 
       try {
+        // The consent window may only update an identity its focused request asks for, once.
+        pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'identity-update', detailJSON);
         const detail = IdentityUpdateRequestDetails.fromJson(detailJSON);
+        const result = await api.native.verusid.identity.execute_identity_update_request(
+          chainTicker,
+          detail
+        );
 
+        pendingDetail?.consume();
         res.send(
           JSON.stringify({
             msg: 'success',
-            result: await api.native.verusid.identity.execute_identity_update_request(
-              chainTicker,
-              detail
-            ),
+            result,
           })
         );
       } catch (e) {
+        pendingDetail?.release();
         const message = e instanceof Error ? e.message : String(e);
         res.send(
           JSON.stringify({

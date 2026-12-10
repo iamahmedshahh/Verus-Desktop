@@ -5,11 +5,15 @@ module.exports = api => {
    *
    * @param {String} coin The chainTicker of the coin to make the call on
    * @param {Object} params The parameters to pass to decryptdata
+   *
+   * Internal only: with no key in params the daemon decrypts with the wallet's own keys, so an
+   * HTTP route would let any caller read anything the wallet can.
    */
   api.native.decrypt_data = (coin, params) => {
     return new Promise((resolve, reject) => {
       api.native
-        .callDaemon(coin, 'decryptdata', [params])
+        // The parameters carry viewing keys and the result is the decrypted data: never log them.
+        .callDaemon(coin, 'decryptdata', [params], {redactLogs: true})
         .then(resultObj => {
           resolve(resultObj);
         })
@@ -18,29 +22,6 @@ module.exports = api => {
         });
     });
   };
-
-  api.setPost('/native/decrypt_data', (req, res) => {
-    const {chainTicker, parameters} = req.body;
-
-    api.native
-      .decrypt_data(chainTicker, parameters)
-      .then(resultObj => {
-        const retObj = {
-          msg: 'success',
-          result: resultObj,
-        };
-
-        res.send(JSON.stringify(retObj));
-      })
-      .catch(error => {
-        const retObj = {
-          msg: 'error',
-          result: error.message,
-        };
-
-        res.send(JSON.stringify(retObj));
-      });
-  });
 
   return api;
 };

@@ -47,11 +47,12 @@ module.exports = api => {
    *
    * @param {String} coin The chainTicker of the coin to make the call on
    * @param {Object} params The parameters to pass to signdata
+   * @param {Object} [options] callDaemon options, e.g. {redactLogs: true} when params hold keys
    */
-  api.native.sign_data = (coin, params) => {
+  api.native.sign_data = (coin, params, options) => {
     return new Promise((resolve, reject) => {
       api.native
-        .callDaemon(coin, 'signdata', [params])
+        .callDaemon(coin, 'signdata', [params], options)
         .then(resultObj => {
           resolve(resultObj);
         })

@@ -38,33 +38,10 @@ export default (api: any) => {
     coin: string,
     args: ZGetEncryptionAddressArgs
   ): Promise<ZGetEncryptionAddressResult> => {
-    // The arguments and the result hold keys, so keep both out of the logs.
+    // The arguments and the result hold keys, so keep both out of the logs. 
+    // Internal only: 
     return api.native.callDaemon(coin, 'z_getencryptionaddress', [args], {redactLogs: true});
   };
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api.setPost('/native/z_get_encryption_address', async (req: any, res: any) => {
-    const {chainTicker, args}: {chainTicker: string; args: ZGetEncryptionAddressArgs} = req.body;
-
-    try {
-      const result = await api.native.z_get_encryption_address(chainTicker, args);
-
-      res.send(
-        JSON.stringify({
-          msg: 'success',
-          result,
-        })
-      );
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      res.send(
-        JSON.stringify({
-          msg: 'error',
-          result: message,
-        })
-      );
-    }
-  });
 
   return api;
 };

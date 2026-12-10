@@ -20,7 +20,10 @@ export default (api: any) => {
       address: identity,
       messagehex: detailsHex,
       encrypttoaddress: zaddress,
-    });
+    },
+    {redactLogs: true}
+    );
+    
 
     const encryptedDescriptor = signdataResult.mmrdescriptor_encrypted;
 

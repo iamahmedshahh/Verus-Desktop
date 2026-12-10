@@ -4,11 +4,15 @@ import axios from 'axios';
 import base64url from 'base64url';
 import {BrowserWindow, shell} from 'electron';
 import {
+  AppEncryptionRequestDetails,
+  AppEncryptionRequestOrdinalVDXFObject,
   AppEncryptionResponseOrdinalVDXFObject,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GENERIC_RESPONSE_DEEPLINK_VDXF_KEY,
   GenericRequest,
   GenericResponse,
+  IdentityUpdateRequestDetails,
+  IdentityUpdateRequestOrdinalVDXFObject,
   LOGIN_CONSENT_ID_PROVISIONING_WEBHOOK_VDXF_KEY,
   LOGIN_CONSENT_REDIRECT_VDXF_KEY,
   LOGIN_CONSENT_REQUEST_VDXF_KEY,
@@ -87,10 +91,18 @@ interface Deeplink {
 }
 
 type DeeplinkSnapshot =
-  | {version: 'v1'; fingerprint: string; redirects: readonly RequestRedirect[]}
+  | {
+      version: 'v1';
+      fingerprint: string;
+      credentialScope: string | null;
+      redirects: readonly RequestRedirect[];
+    }
   | {
       version: 'v2';
       fingerprint: string;
+      credentialScope: string | null;
+      requestHash: string;
+      boundDetails: readonly string[];
       responseUris: readonly ResponseURIJson[];
       requiresEncryptedDetails: boolean;
     };
@@ -122,6 +134,12 @@ interface ProvisioningSession {
 
 interface PendingEntry {
   fingerprint: string;
+  requestHash?: string;
+  responseSigned?: boolean;
+  // Whose credentials the window may read: the app the request is from.
+  credentialScope?: string | null;
+  // The request's app encryption and identity update details, each executable once.
+  boundDetails?: string[];
   inFlight: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   window: any;
@@ -653,14 +671,25 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     });
   };
 
+  const matchingEntries = (matches: (entry: PendingEntry) => boolean): [number, PendingEntry][] =>
+    [...pendingRequests.entries()].filter(
+      ([, entry]) => matches(entry) && entry.inFlight !== true && pendingEntryIsInteractive(entry)
+    );
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const matchingPendingEntries = (response: any): [number, PendingEntry][] => {
     const fingerprint = responseRequestFingerprint(response);
-    return [...pendingRequests.entries()].filter(
-      ([, entry]) =>
-        entry.fingerprint === fingerprint &&
-        entry.inFlight !== true &&
-        pendingEntryIsInteractive(entry)
+    return matchingEntries(entry => entry.fingerprint === fingerprint);
+  };
+
+  // A v2 response names its request by hash; each window's request can be answered once.
+  const matchingGenericResponseEntries = (response: string): [number, PendingEntry][] => {
+    const genericResponse = new GenericResponse();
+    genericResponse.fromBuffer(Buffer.from(response, 'hex'));
+    if (genericResponse.requestHash == null) throw new Error('The response has no request hash');
+    const requestHash = genericResponse.requestHash.toString('hex');
+    return matchingEntries(
+      entry => entry.requestHash === requestHash && entry.responseSigned !== true
     );
   };
 
@@ -673,9 +702,64 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     }
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api.loginConsentUi.beginPendingResponse = (response: any) => {
-    const matches = matchingPendingEntries(response);
+  // The consent window may only read the credentials of the app its focused request is from.
+  api.loginConsentUi.hasPendingCredentialScope = (scope: string): boolean =>
+    typeof scope === 'string' &&
+    matchingEntries(entry => entry.credentialScope != null && entry.credentialScope === scope)
+      .length > 0;
+
+  // The consent window may only have Desktop execute a detail of its own focused request, once.
+  // release() puts it back if executing failed, so the window can try again.
+  api.loginConsentUi.beginPendingDetail = (
+    kind: 'app-encryption' | 'identity-update',
+    detailJSON: unknown
+  ) => {
+    const key = detailKey(kind, detailJSON);
+    const [match] = matchingEntries(entry => entry.boundDetails?.includes(key) === true);
+    if (match == null) {
+      throw new Error('This request detail is not part of the focused login-consent request');
+    }
+
+    const [, entry] = match;
+    const details = entry.boundDetails as string[];
+    details.splice(details.indexOf(key), 1);
+    let finished = false;
+
+    return Object.freeze({
+      consume() {
+        finished = true;
+      },
+      release() {
+        if (finished) return;
+        finished = true;
+        details.push(key);
+      },
+    });
+  };
+
+  // For the execute routes: the consent window gets a claim on its detail; the main window, which
+  // is only guarded by the native prompt, gets null.
+  api.loginConsentUi.beginCallerDetail = (
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    req: any,
+    kind: 'app-encryption' | 'identity-update',
+    detailJSON: unknown
+  ) =>
+    req?.api_header?.app_id === ReservedPluginTypes.VERUS_LOGIN_CONSENT_UI
+      ? api.loginConsentUi.beginPendingDetail(kind, detailJSON)
+      : null;
+
+  api.loginConsentUi.hasPendingGenericResponse = (response: string): boolean => {
+    try {
+      return matchingGenericResponseEntries(response).length === 1;
+    } catch {
+      return false;
+    }
+  };
+
+  // Claims the one matching window while it signs. consume() ends it: a v1 window is removed,
+  // a v2 window stays open for its other calls but can't sign another response.
+  const beginPendingClaim = (matches: [number, PendingEntry][]) => {
     if (matches.length !== 1) {
       throw new Error('No matching focused login-consent request is pending');
     }
@@ -689,7 +773,14 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         if (finished) return;
         finished = true;
         const current = pendingRequests.get(windowId);
-        if (current === entry && current.claimId === claimId) pendingRequests.delete(windowId);
+        if (current !== entry || current.claimId !== claimId) return;
+        if (current.requestHash == null) {
+          pendingRequests.delete(windowId);
+          return;
+        }
+        current.responseSigned = true;
+        current.inFlight = false;
+        delete current.claimId;
       },
       release() {
         if (finished) return;
@@ -702,6 +793,13 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       },
     });
   };
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api.loginConsentUi.beginPendingResponse = (response: any) =>
+    beginPendingClaim(matchingPendingEntries(response));
+
+  api.loginConsentUi.beginPendingGenericResponse = (response: string) =>
+    beginPendingClaim(matchingGenericResponseEntries(response));
 
   // Add a slight delay to allow the user to see the desktop GUI briefly.
   const minimizeAfterPost = (): void => {
@@ -786,6 +884,29 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     return handler();
   };
 
+  // A request detail the consent window may have Desktop execute, as kind:hex. Both the request
+  // and the route turn the detail into JSON and back the same way, so they compare equal.
+  const detailKey = (kind: 'app-encryption' | 'identity-update', json: unknown): string => {
+    const detail =
+      kind === 'app-encryption'
+        ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          AppEncryptionRequestDetails.fromJson(json as any)
+        : // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          IdentityUpdateRequestDetails.fromJson(json as any);
+    return `${kind}:${detail.toBuffer().toString('hex')}`;
+  };
+
+  const boundDetailsOf = (request: GenericRequest): string[] =>
+    request.details.flatMap(detail => {
+      if (detail instanceof AppEncryptionRequestOrdinalVDXFObject) {
+        return [detailKey('app-encryption', detail.data.toJson())];
+      }
+      if (detail instanceof IdentityUpdateRequestOrdinalVDXFObject) {
+        return [detailKey('identity-update', detail.data.toJson())];
+      }
+      return [];
+    });
+
   // Reads the request the consent window will answer, so its answer can be bound to it.
   const snapshotDeeplinkRequest = (deeplink: Deeplink): DeeplinkSnapshot => {
     if (deeplink == null || typeof deeplink !== 'object') {
@@ -796,6 +917,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       return Object.freeze({
         version: 'v1',
         fingerprint: requestFingerprint(deeplink.data),
+        credentialScope:
+          typeof deeplink.data?.signing_id === 'string' ? deeplink.data.signing_id : null,
         redirects: snapshotRequestRedirects(deeplink.data),
       });
     }
@@ -806,6 +929,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       return Object.freeze({
         version: 'v2',
         fingerprint: genericRequestFingerprint(request),
+        // Same scope the consent client uses: the app on whose behalf, else the signer.
+        credentialScope: request.appOrDelegatorID
+          ? request.appOrDelegatorID.toIAddress()
+          : (request.signature?.identityID.toIAddress() ?? null),
+        requestHash: request.getRawDataSha256().toString('hex'),
+        boundDetails: Object.freeze(boundDetailsOf(request)),
         responseUris: snapshotResponseUris(request),
         requiresEncryptedDetails: request.hasEncryptResponseToAddress(),
       });
@@ -984,19 +1113,20 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
             pendingWindowId = pluginWindow.id;
             const provisioning = createProvisioningSession(deeplink);
 
-            // Only v1 login requests are signed through sign_response, which
-            // requires a matching focused window. A v2 window is only tracked for
-            // its provisioning session; its v2: fingerprint never matches a v1 response.
-            if (snapshot.version === 'v1' || provisioning != null) {
-              pendingRequests.set(pluginWindow.id, {
-                fingerprint: snapshot.fingerprint,
-                inFlight: false,
-                window: pluginWindow,
-                provisioning,
-              });
-              if (typeof pluginWindow.once === 'function') {
-                pluginWindow.once('closed', () => pendingRequests.delete(pluginWindow.id));
-              }
+            // sign_response and sign_generic_response need a matching focused window.
+            // A v2: fingerprint never matches a v1 response, and only a v2 entry has a
+            // requestHash for a generic response to match.
+            pendingRequests.set(pluginWindow.id, {
+              fingerprint: snapshot.fingerprint,
+              requestHash: snapshot.version === 'v2' ? snapshot.requestHash : undefined,
+              credentialScope: snapshot.credentialScope,
+              boundDetails: snapshot.version === 'v2' ? [...snapshot.boundDetails] : [],
+              inFlight: false,
+              window: pluginWindow,
+              provisioning,
+            });
+            if (typeof pluginWindow.once === 'function') {
+              pluginWindow.once('closed', () => pendingRequests.delete(pluginWindow.id));
             }
 
             pushMessage(

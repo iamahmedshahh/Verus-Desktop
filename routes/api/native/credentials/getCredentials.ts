@@ -202,34 +202,57 @@ export default (api: any) => {
     );
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api.setPost('/native/get_credentials_by_scope', async (req: any, res: any) => {
-    const {coin, address, scope, credentialKeys} = req.body;
+  api.setPost(
+    '/native/get_credentials_by_scope',
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async (req: any, res: any) => {
+      const {coin, address, scope, credentialKeys} = req.body;
+      const header = req.api_header || {};
+      const callerId = header.builtin === true ? header.app_id : undefined;
+      const isMainWindow =
+        header.builtin === true && (callerId == null || callerId === 'VERUS_DESKTOP_MAIN');
 
-    try {
-      const result = await api.native.get_credentials_by_scope(
-        coin,
-        address,
-        scope,
-        credentialKeys
-      );
+      try {
+        // Decrypted credentials only go to Desktop itself, or to the consent window for the app
+        // its focused request is from.
+        if (callerId === 'VERUS_LOGIN_CONSENT_UI') {
+          if (
+            api.loginConsentUi == null ||
+            typeof api.loginConsentUi.hasPendingCredentialScope !== 'function' ||
+            !api.loginConsentUi.hasPendingCredentialScope(scope)
+          ) {
+            throw new Error('No focused login-consent request is pending for this scope');
+          }
+        } else if (!isMainWindow) {
+          throw new Error('This caller cannot read credentials');
+        }
 
-      res.send(
-        JSON.stringify({
-          msg: 'success',
-          result: result,
-        })
-      );
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : String(e);
-      res.send(
-        JSON.stringify({
-          msg: 'error',
-          result: message,
-        })
-      );
-    }
-  });
+        const result = await api.native.get_credentials_by_scope(
+          coin,
+          address,
+          scope,
+          credentialKeys
+        );
+
+        res.send(
+          JSON.stringify({
+            msg: 'success',
+            result: result,
+          })
+        );
+      } catch (e: unknown) {
+        const message = e instanceof Error ? e.message : String(e);
+        res.send(
+          JSON.stringify({
+            msg: 'error',
+            result: message,
+          })
+        );
+      }
+    },
+    // Credentials are decrypted secrets, so they only travel encrypted, like the gift card routes.
+    true
+  );
 
   return api;
 };

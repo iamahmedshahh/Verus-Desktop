@@ -1,6 +1,8 @@
 module.exports = (api) => {
   /**
    * Updates an identity using the `jsonidentity` and optional parameters.
+   * Internal only: callers go through gated routes (/native/update_id,
+   * execute_identity_update_request, fund_spendable_key) that check what is updated.
    * 
    * @param {String} coin The chainTicker of the coin to make the call on
    * @param {String} jsonidentity The new definition of the identity
@@ -41,43 +43,6 @@ module.exports = (api) => {
       });
     });
   };
-
-  api.setPost('/native/update_identity', (req, res, next) => {
-    const {
-      coin,
-      jsonidentity,
-      returntx,
-      tokenupdate,
-      feeoffer,
-      sourceoffunds
-    } = req.body;
-
-    api.native
-      .update_identity(
-        coin,
-        jsonidentity,
-        returntx,
-        tokenupdate,
-        feeoffer,
-        sourceoffunds
-      )
-      .then(resultObj => {
-        const retObj = {
-          msg: "success",
-          result: resultObj
-        };
-
-        res.send(JSON.stringify(retObj));
-      })
-      .catch(error => {
-        const retObj = {
-          msg: "error",
-          result: error.message
-        };
-
-        res.send(JSON.stringify(retObj));
-      });
-  });
 
   return api;
 };
