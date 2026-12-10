@@ -140,6 +140,8 @@ interface PendingEntry {
   credentialScope?: string | null;
   // The request's app encryption and identity update details, each executable once.
   boundDetails?: string[];
+  // v2: Desktop only delivers the answer with its details encrypted (assertGenericResponseCanLeave).
+  requiresEncryptedDetails?: boolean;
   inFlight: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   window: any;
@@ -703,10 +705,17 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   };
 
   // The consent window may only read the credentials of the app its focused request is from.
+  // A v2 window must also be one whose answer Desktop only delivers encrypted, so credentials
+  // it reads can only leave sealed to the app. The consent client refuses credential requests
+  // without encryptResponseToAddress; this holds even for a window that skipped that check.
   api.loginConsentUi.hasPendingCredentialScope = (scope: string): boolean =>
     typeof scope === 'string' &&
-    matchingEntries(entry => entry.credentialScope != null && entry.credentialScope === scope)
-      .length > 0;
+    matchingEntries(
+      entry =>
+        entry.credentialScope != null &&
+        entry.credentialScope === scope &&
+        (entry.requestHash == null || entry.requiresEncryptedDetails === true)
+    ).length > 0;
 
   // The consent window may only have Desktop execute a detail of its own focused request, once.
   // release() puts it back if executing failed, so the window can try again.
@@ -1121,6 +1130,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
               requestHash: snapshot.version === 'v2' ? snapshot.requestHash : undefined,
               credentialScope: snapshot.credentialScope,
               boundDetails: snapshot.version === 'v2' ? [...snapshot.boundDetails] : [],
+              requiresEncryptedDetails:
+                snapshot.version === 'v2' ? snapshot.requiresEncryptedDetails : undefined,
               inFlight: false,
               window: pluginWindow,
               provisioning,
