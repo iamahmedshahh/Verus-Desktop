@@ -49,6 +49,13 @@ const EXPECTED_IRREVERSIBLE_ROUTES = Object.freeze([
   "/native/sign_file",
   "/native/verusid/login/sign_response",
   "/native/verusid/provision/sign_id_provisioning_request",
+  "/native/verusid/giftcard/fund_spendable_key",
+  "/native/verusid/generic/claim_spendable_key",
+  "/native/verusid/generic/pay_veruspay_invoice",
+  "/native/verusid/identity/execute_identity_update_request",
+  "/native/verusid/generic/sign_generic_response",
+  "/native/sign_data",
+  "/native/verusid/generic/execute_app_encryption_request",
 ]);
 
 const EXPECTED_ALWAYS_AUTHORIZED_ROUTES = Object.freeze([

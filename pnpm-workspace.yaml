@@ -47,7 +47,11 @@ overrides:
   normalize-url: 4.5.1
   pbkdf2: 3.1.3
   qs: 6.15.2
-  secp256k1: 3.8.1
+  # Like upstream's yarn resolutions, only these two get secp256k1 3.8.1. BridgeKeeper's web3
+  # (ethereum-cryptography) needs secp256k1 4 to sign Ethereum transactions.
+  '@bitgo/utxo-lib>secp256k1': 3.8.1
+  'bitcoinjs-message>secp256k1': 3.8.1
+  'bitgo-utxo-lib>secp256k1': 3.8.1
   semver: 6.3.1
   tar: 4.4.18
   tough-cookie: 4.1.3
