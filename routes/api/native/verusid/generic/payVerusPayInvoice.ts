@@ -14,6 +14,7 @@ import {
   getRootRpc,
   IdentityResult,
   isRAddress,
+  OperationFailedError,
   SATS,
   satsToCoins,
   unwrapRpc,
@@ -22,7 +23,7 @@ import {
 
 // dev_options.ts uses module.exports, so it can only be required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const {IS_TESTNET, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
+const {IS_TESTNET, ROOT_SYSTEM_ID, ROOT_SYSTEM_NAME} = require('../../../utils/constants/dev_options');
 
 // The checks are ported from Verus Mobile's src/utils/deeplink/validator/
 // verusPayInvoiceDetailsValidator.js. Like Mobile's direct fund source, the invoice is paid in its
@@ -203,13 +204,14 @@ const getVerusPayInvoiceDestination = async (
   return {destination: result.fullyqualifiedname || address, address};
 };
 
-/* getVerusPayInvoiceSources lists sources with more than the amount to pay, like Mobile. */
+/* getVerusPayInvoiceSources lists sources that can pay the amount, or checks only onlySource. */
 const getVerusPayInvoiceSources = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   rpc: VerusdRpcInterface,
   currencyId: string,
-  amountSats: bigint
+  amountSats: bigint,
+  onlySource: string | null = null
 ): Promise<VerusPayInvoiceSource[]> => {
   const identities = await api.native.callDaemon(ROOT_SYSTEM_NAME, 'listidentities', [
     true,
@@ -221,6 +223,7 @@ const getVerusPayInvoiceSources = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const {identity, canspendfor} of identities ?? ([] as any[])) {
     if (!canspendfor || !identity?.identityaddress) continue;
+    if (onlySource != null && identity.identityaddress !== onlySource) continue;
 
     const identityRes = await rpc.getIdentity(identity.identityaddress);
     const name = (identityRes.result as IdentityResult)?.fullyqualifiedname;
@@ -233,6 +236,8 @@ const getVerusPayInvoiceSources = async (
   const sources: VerusPayInvoiceSource[] = [];
 
   for (const candidate of candidates) {
+    if (onlySource != null && candidate.source !== onlySource) continue;
+
     const balances = await api.native.callDaemon(ROOT_SYSTEM_NAME, 'getcurrencybalance', [
       candidate.source,
       0,
@@ -240,8 +245,12 @@ const getVerusPayInvoiceSources = async (
     ]);
     const balanceSats = getCurrencyValueSats(balances?.[currencyId] ?? 0);
 
-    // Mobile also needs more than the amount, leaving room for the fee.
-    if (balanceSats > amountSats) sources.push({...candidate, balance: satsToCoins(balanceSats)});
+    // The fee is paid in the root currency, so only a root-currency payment needs more than the
+    // amount. The dry run still checks there is enough for the fee.
+    const canPay =
+      currencyId === ROOT_SYSTEM_ID ? balanceSats > amountSats : balanceSats >= amountSats;
+
+    if (canPay) sources.push({...candidate, balance: satsToCoins(balanceSats)});
   }
 
   return sources;
@@ -255,14 +264,16 @@ const getVerusPayInvoiceOutput = ({currencyId, amount, address, tag}: VerusPayIn
   ...(tag ? {vdxftag: tag} : {}),
 });
 
-/* preflightVerusPayInvoice checks the invoice and dry runs its payment once it is complete. */
+/* preflightVerusPayInvoice checks the invoice and dry runs its payment once it is complete.
+   With onlyChosenSource, only the picked source is looked up instead of every wallet source. */
 export const preflightVerusPayInvoice = async (
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   api: any,
   chainTicker: string,
   request: GenericRequest,
   detailIndex: number,
-  choices: VerusPayInvoiceChoices = {}
+  choices: VerusPayInvoiceChoices = {},
+  onlyChosenSource = false
 ): Promise<VerusPayInvoicePreflight> => {
   assertRootSystem(chainTicker, 'invoice');
 
@@ -292,14 +303,15 @@ export const preflightVerusPayInvoice = async (
     api,
     rpc,
     details.requestedcurrencyid,
-    amountSats ?? 0n
+    amountSats ?? 0n,
+    onlyChosenSource ? choices.source ?? '' : null
   );
   const source = sources.find(option => option.source === choices.source) ?? null;
   const sourceUnavailable = !!choices.source && source == null;
   const currency = currencyDefinition.fullyqualifiedname || details.requestedcurrencyid;
 
   if (sourceUnavailable) {
-    throw new Error(`The source you picked doesn't have more than the amount in ${currency}.`);
+    throw new Error(`The source you picked doesn't have enough ${currency} to pay.`);
   }
 
   const payment: VerusPayInvoicePayment = {
@@ -342,12 +354,15 @@ export default (api: any) => {
     request: GenericRequest,
     detailIndex: number,
     approved: VerusPayInvoicePayment
-  ): Promise<{txid: string}> => {
-    const {payment} = await preflightVerusPayInvoice(api, chainTicker, request, detailIndex, {
-      amount: approved.amount,
-      destination: approved.destination,
-      source: approved.source,
-    });
+  ): Promise<{opid: string; txid: string | null}> => {
+    const {payment} = await preflightVerusPayInvoice(
+      api,
+      chainTicker,
+      request,
+      detailIndex,
+      {amount: approved.amount, destination: approved.destination, source: approved.source},
+      true
+    );
     const paymentIncomplete =
       payment.amount == null || payment.address == null || payment.source == null;
     const paymentChanged = PAYMENT_FIELDS.some(
@@ -364,7 +379,14 @@ export default (api: any) => {
       getVerusPayInvoiceOutput(payment),
     ]);
 
-    return {txid: await waitForOperationTxid(api, opid)};
+    try {
+      return {opid, txid: await waitForOperationTxid(api, opid)};
+    } catch (e) {
+      // A failed operation sent nothing. Otherwise the payment may already be on its way, so the
+      // payer gets its opid to check instead of an error they would answer by paying again.
+      if (e instanceof OperationFailedError) throw e;
+      return {opid, txid: null};
+    }
   };
 
   api.setPost(
@@ -402,20 +424,28 @@ export default (api: any) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     async (req: any, res: any) => {
       const {chainTicker, request, detailIndex, ...approved} = req.body;
+      let pendingDetail = null;
 
       try {
-        res.send(
-          JSON.stringify({
-            msg: 'success',
-            result: await api.native.verusid.generic.pay_veruspay_invoice(
-              chainTicker,
-              parseGenericRequestHex(request),
-              detailIndex,
-              approved
-            ),
-          })
+        const genericRequest = parseGenericRequestHex(request);
+        // The consent window may only pay an invoice of its focused request, once.
+        pendingDetail = api.loginConsentUi.beginCallerDetail(
+          req,
+          'invoice',
+          getVerusPayInvoiceDetails(genericRequest, detailIndex)
         );
+        const result = await api.native.verusid.generic.pay_veruspay_invoice(
+          chainTicker,
+          genericRequest,
+          detailIndex,
+          approved
+        );
+
+        pendingDetail?.consume();
+        res.send(JSON.stringify({msg: 'success', result}));
       } catch (e) {
+        // Only errors from before anything was sent reach here, so the payer may try again.
+        pendingDetail?.release();
         res.send(
           JSON.stringify({
             msg: 'error',

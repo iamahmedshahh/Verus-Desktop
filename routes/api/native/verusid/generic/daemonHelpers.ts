@@ -67,6 +67,9 @@ export const dryRunSendCurrency = (
 ): Promise<unknown> =>
   api.native.callDaemon(ROOT_SYSTEM_NAME, 'sendcurrency', [source, outputs, 0, 0, true]);
 
+// The daemon reported the operation failed or was cancelled, so nothing was sent.
+export class OperationFailedError extends Error {}
+
 // sendcurrency queues an operation, so its txid is only known once the operation finishes.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const waitForOperationTxid = async (api: any, opid: string): Promise<string> => {
@@ -77,7 +80,7 @@ export const waitForOperationTxid = async (api: any, opid: string): Promise<stri
 
     if (operation?.status === 'success') return operation.result.txid;
     if (operation?.status === 'failed' || operation?.status === 'cancelled') {
-      throw new Error(operation.error?.message ?? `Operation ${opid} failed.`);
+      throw new OperationFailedError(operation.error?.message ?? `Operation ${opid} failed.`);
     }
 
     await new Promise(resolve => setTimeout(resolve, OPERATION_POLL_MS));

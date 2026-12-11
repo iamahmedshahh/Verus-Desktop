@@ -23,6 +23,8 @@ import {
   LoginConsentResponse,
   ProvisionIdentityDetailsOrdinalVDXFObject,
   ResponseURI,
+  VerusPayInvoiceDetails,
+  VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 
 import {pushMessage} from '../../../ipc/ipc';
@@ -49,7 +51,8 @@ const PROVISIONING_MAX_STATUS_URIS = 4;
 const PROVISIONING_STATUS_MIN_INTERVAL_MS = 1000;
 
 interface RedirectInfo {
-  type: string;
+  type?: string;
+  vdxfkey?: string;
   uri: string;
 }
 
@@ -69,8 +72,8 @@ interface ResponseURIJson {
 }
 
 interface SingleURIResult {
-  type: 'v1';
-  responseKey: string;
+  type?: 'v1';
+  responseKey?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   response: any;
   redirect: RedirectInfo | null;
@@ -131,6 +134,9 @@ interface ProvisioningSession {
   statusInFlight: boolean;
   lastStatusAt: number;
 }
+
+// The request details Desktop executes for the consent window, each at most once.
+type DetailKind = 'app-encryption' | 'identity-update' | 'invoice';
 
 interface PendingEntry {
   fingerprint: string;
@@ -720,7 +726,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   // The consent window may only have Desktop execute a detail of its own focused request, once.
   // release() puts it back if executing failed, so the window can try again.
   api.loginConsentUi.beginPendingDetail = (
-    kind: 'app-encryption' | 'identity-update',
+    kind: DetailKind,
     detailJSON: unknown
   ) => {
     const key = detailKey(kind, detailJSON);
@@ -751,7 +757,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
   api.loginConsentUi.beginCallerDetail = (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     req: any,
-    kind: 'app-encryption' | 'identity-update',
+    kind: DetailKind,
     detailJSON: unknown
   ) =>
     req?.api_header?.app_id === ReservedPluginTypes.VERUS_LOGIN_CONSENT_UI
@@ -895,7 +901,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
   // A request detail the consent window may have Desktop execute, as kind:hex. Both the request
   // and the route turn the detail into JSON and back the same way, so they compare equal.
-  const detailKey = (kind: 'app-encryption' | 'identity-update', json: unknown): string => {
+  // An invoice is bound by its bytes, since the pay route reads it from the request itself.
+  const detailKey = (kind: DetailKind, json: unknown): string => {
+    if (kind === 'invoice') {
+      return `invoice:${(json as VerusPayInvoiceDetails).toBuffer().toString('hex')}`;
+    }
+
     const detail =
       kind === 'app-encryption'
         ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -913,8 +924,22 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       if (detail instanceof IdentityUpdateRequestOrdinalVDXFObject) {
         return [detailKey('identity-update', detail.data.toJson())];
       }
+      if (detail instanceof VerusPayInvoiceDetailsOrdinalVDXFObject) {
+        return [detailKey('invoice', detail.data)];
+      }
       return [];
     });
+
+  // Callers of /request used to send a v1 LoginConsentRequest as JSON. Anything without the
+  // deeplink shape ({id, data}) is treated as one, so those callers keep working.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const toLoginConsentDeeplink = (request: any): Deeplink =>
+    request != null &&
+    typeof request === 'object' &&
+    typeof request.id === 'string' &&
+    'data' in request
+      ? request
+      : {id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: request};
 
   // Reads the request the consent window will answer, so its answer can be bound to it.
   const snapshotDeeplinkRequest = (deeplink: Deeplink): DeeplinkSnapshot => {
@@ -1027,6 +1052,11 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     true
   );
 
+  // The name Desktop used for opening a v1 login before generic requests, kept for its callers.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  api.loginConsentUi.request = (request: any, originInfo: any) =>
+    api.loginConsentUi.deeplink(toLoginConsentDeeplink(request), originInfo);
+
   api.setPost(
     '/native/verusid/provision/get_id_provisioning_status',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1093,14 +1123,16 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
                 const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
                 assertGenericResponseCanLeave(data.response, snapshot.requiresEncryptedDetails);
                 await api.loginConsentUi.respond(data.response, uris);
-              } else if (data.type === 'v1') {
+              } else {
+                // A v1 result. The release consent client sends it without a type.
                 if (snapshot.version !== 'v1') {
                   throw new Error('Login consent result does not match the original request');
                 }
                 // Handle v1 single-URI result
                 if (data.redirect) {
                   const boundRedirect = bindRedirectToRequest(
-                    {uri: data.redirect.uri, vdxfkey: data.redirect.type},
+                    // The release client names the redirect type vdxfkey, newer clients type.
+                    {uri: data.redirect.uri, vdxfkey: data.redirect.type ?? data.redirect.vdxfkey},
                     snapshot.redirects
                   );
                   await api.loginConsentUi.handle_redirect(
@@ -1144,6 +1176,9 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
               pluginWindow,
               {
                 deeplink: deeplink,
+                // The release consent client (scripts/buildBuiltinPlugins.sh) reads a v1 login from
+                // `request`, as Desktop sent it before generic requests.
+                ...(snapshot.version === 'v1' ? {request: deeplink.data} : {}),
                 origin_app_info: originInfo,
                 provisioning_capability:
                   provisioning == null ? null : provisioning.capability.toString('hex'),
@@ -1173,7 +1208,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       try {
         const retObj = {
           msg: 'success',
-          result: await api.loginConsentUi.deeplink(request, {
+          result: await api.loginConsentUi.deeplink(toLoginConsentDeeplink(request), {
             id: app_id,
             search_builtin: builtin,
           }),
