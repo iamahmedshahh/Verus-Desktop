@@ -19,7 +19,7 @@ import {
   IdentityClaim,
   isPureNativeUtxo,
   removeUtxos,
-  selectUtxosForAmount,
+  selectFeeUtxos,
   shouldCombineIdentityWithSweep,
   SPENDABLE_KEY_CLAIM_FEE_SATS,
   spendableKeyDetailsOrdinalToMnemonic,
@@ -627,7 +627,7 @@ export const preflightSpendableKeyClaim = async ({
   for (let i = 0; i < system.identities.length; i++) {
     const identity = system.identities[i];
     const feeCandidates = availableUtxos.filter(isPureNativeUtxo(system.systemId));
-    const feeUtxos = selectUtxosForAmount(feeCandidates, SPENDABLE_KEY_CLAIM_FEE_SATS, utxo =>
+    const feeUtxos = selectFeeUtxos(feeCandidates, SPENDABLE_KEY_CLAIM_FEE_SATS, utxo =>
       getUtxoNativeSatoshis(system.systemId, utxo)
     );
     const combineIdentityWithSweep = shouldCombineIdentityWithSweep(

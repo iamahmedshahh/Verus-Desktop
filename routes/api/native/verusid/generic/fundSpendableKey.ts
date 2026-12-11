@@ -18,7 +18,6 @@ import {
   getNativeBalance,
   isSpendableUtxo,
   SPENDABLE_KEY_CLAIM_FEE_SATS,
-  SPENDABLE_KEY_CLAIM_IDENTITY_SWEEP_FEE_SATS,
   SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS,
   spendableKeyDetailsOrdinalToMnemonic,
   sumUtxoBalances,
@@ -154,28 +153,6 @@ const getFundingIdentity = async (
   };
 };
 
-const getIdentityOnlyRequiredFeeSats = (identities: FundingIdentity[]): bigint =>
-  identities.reduce(
-    (total, identity) =>
-      identity.nativeSats >= SPENDABLE_KEY_CLAIM_FEE_SATS
-        ? total
-        : total + SPENDABLE_KEY_CLAIM_FEE_SATS,
-    0n
-  );
-
-const getIdentityAndFundsRequiredFeeSats = ([
-  combinedIdentity,
-  ...remainingIdentities
-]: FundingIdentity[]): bigint => {
-  const combinedFeeSats = SPENDABLE_KEY_CLAIM_IDENTITY_SWEEP_FEE_SATS - combinedIdentity.nativeSats;
-
-  return (
-    getIdentityOnlyRequiredFeeSats(remainingIdentities) +
-    (combinedFeeSats > 0n ? combinedFeeSats : 0n)
-  );
-};
-
-// The native coins the card needs so whoever claims it can pay the claim fees.
 export const getGiftCardFundingTopups = (
   funds: FundingCurrency[],
   identities: FundingIdentity[]
@@ -184,23 +161,24 @@ export const getGiftCardFundingTopups = (
     (total, fund) => (fund.currencyId === ROOT_SYSTEM_ID ? total + fund.satoshis : total),
     0n
   );
-  let requiredFeeSats = 0n;
+  const hasNonNativeFunds = funds.some(fund => fund.currencyId !== ROOT_SYSTEM_ID);
+  const feeOutput = (satoshis: bigint): FundingCurrency => ({
+    currencyId: ROOT_SYSTEM_ID,
+    currency: ROOT_SYSTEM_NAME,
+    satoshis,
+  });
+  const topups = identities.map(() => feeOutput(SPENDABLE_KEY_CLAIM_FEE_SATS));
 
-  if (identities.length > 0 && funds.length > 0) {
-    requiredFeeSats = getIdentityAndFundsRequiredFeeSats(identities);
-  } else if (identities.length > 0) {
-    requiredFeeSats = getIdentityOnlyRequiredFeeSats(identities);
-  } else if (funds.some(fund => fund.currencyId !== ROOT_SYSTEM_ID)) {
-    requiredFeeSats = SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS;
-  } else if (funds.length > 0) {
-    requiredFeeSats = SPENDABLE_KEY_CLAIM_FEE_SATS;
+  if (hasNonNativeFunds) {
+    const sweepTopupSats = SPENDABLE_KEY_CLAIM_NON_NATIVE_FEE_SATS - nativeSelectedSats;
+    if (sweepTopupSats > 0n) topups.push(feeOutput(sweepTopupSats));
+  } else if (funds.length > 0 && nativeSelectedSats <= SPENDABLE_KEY_CLAIM_FEE_SATS) {
+    throw new Error(
+      `A gift of ${ROOT_SYSTEM_NAME} must be more than ${satsToCoins(SPENDABLE_KEY_CLAIM_FEE_SATS)} ${ROOT_SYSTEM_NAME}, the fee to claim it.`
+    );
   }
 
-  const topupSats = requiredFeeSats - nativeSelectedSats;
-
-  return topupSats > 0n
-    ? [{currencyId: ROOT_SYSTEM_ID, currency: ROOT_SYSTEM_NAME, satoshis: topupSats}]
-    : [];
+  return topups;
 };
 
 const getFundingOutputs = (plan: FundingPlan, address: string) =>

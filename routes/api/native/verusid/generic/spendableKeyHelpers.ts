@@ -231,6 +231,23 @@ export const selectUtxosForAmount = (
   return null;
 };
 
+// Fee inputs for one identity update: the smallest single UTXO that covers the fee, else the
+// smallest UTXOs together. Funding leaves one fee output per identity, so each update takes one
+// of those and leaves the gift's larger outputs for the sweep.
+export const selectFeeUtxos = (
+  utxos: AddressUtxo[],
+  amountSats: bigint,
+  getUtxoSats: GetUtxoSats = utxo => BigInt(utxo.satoshis || 0)
+): AddressUtxo[] | null => {
+  const sorted = [...utxos].sort((a, b) => {
+    const difference = getUtxoSats(a) - getUtxoSats(b);
+    return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+  });
+  const single = sorted.find(utxo => getUtxoSats(utxo) >= amountSats);
+
+  return single != null ? [single] : selectUtxosForAmount(sorted, amountSats, getUtxoSats);
+};
+
 export const removeUtxos = (utxos: AddressUtxo[], used: AddressUtxo[]): AddressUtxo[] => {
   const usedKeys = new Set(used.map(utxoKey));
   return utxos.filter(utxo => !usedKeys.has(utxoKey(utxo)));
