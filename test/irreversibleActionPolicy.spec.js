@@ -55,6 +55,7 @@ const EXPECTED_IRREVERSIBLE_ROUTES = Object.freeze([
   "/native/verusid/identity/execute_identity_update_request",
   "/native/verusid/generic/sign_generic_response",
   "/native/sign_data",
+  "/native/verusid/generic/sign_data_packet",
   "/native/verusid/generic/execute_app_encryption_request",
 ]);
 

@@ -1,0 +1,91 @@
+import {
+  DataDescriptor,
+  DataPacketRequestDetails,
+  DataPacketRequestOrdinalVDXFObject,
+  GenericRequest,
+} from 'verus-typescript-primitives';
+
+import {parseGenericRequestHex} from '../../../utils/genericRequest';
+
+/* getDataPacketDetails finds the data packet the request asks to sign. */
+export const getDataPacketDetails = (
+  request: GenericRequest,
+  detailIndex: number
+): DataPacketRequestDetails => {
+  const detail = request.details[detailIndex];
+
+  if (detail == null) throw new Error('Invalid index for request details');
+  if (!(detail instanceof DataPacketRequestOrdinalVDXFObject)) {
+    throw new Error('Data packet details not found at specified index');
+  }
+  if (!detail.data.isValid()) throw new Error('DataPacketRequestDetails is not valid.');
+
+  return detail.data;
+};
+
+// The bytes Verus Mobile hashes (signDataPacket.js): text as UTF-8, a descriptor as serialized.
+export const getSignableObjectBuffer = (signableObject: DataDescriptor | string): Buffer =>
+  typeof signableObject === 'string'
+    ? Buffer.from(signableObject, 'utf8')
+    : signableObject.toBuffer();
+
+// The signable objects, then the statements, one signature each, like Verus Mobile.
+export const getDataPacketObjects = (details: DataPacketRequestDetails): Buffer[] =>
+  [...details.signableObjects, ...(details.statements ?? [])].map(getSignableObjectBuffer);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default (api: any) => {
+  api.native.verusid.generic.sign_data_packet = async (
+    chainTicker: string,
+    details: DataPacketRequestDetails,
+    objectIndex: number,
+    address: string
+  ): Promise<unknown> => {
+    const bytes = getDataPacketObjects(details)[objectIndex];
+    if (bytes == null) throw new Error('Data packet item not found at specified index');
+
+    const result = await api.native.sign_data(chainTicker, {
+      address,
+      messagehex: bytes.toString('hex'),
+    });
+    return result.signaturedata;
+  };
+
+  api.setPost(
+    '/native/verusid/generic/sign_data_packet',
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    async (req: any, res: any) => {
+      const {chainTicker, request, detailIndex, objectIndex, address} = req.body;
+      let pendingDetail = null;
+
+      try {
+        const details = getDataPacketDetails(parseGenericRequestHex(request), detailIndex);
+        // The consent window may only sign each item of a packet of its focused request, once.
+        pendingDetail = api.loginConsentUi.beginCallerDetail(req, 'data-packet', {
+          packet: details,
+          objectIndex,
+        });
+        const result = await api.native.verusid.generic.sign_data_packet(
+          chainTicker,
+          details,
+          objectIndex,
+          address
+        );
+
+        pendingDetail?.consume();
+        res.send(JSON.stringify({msg: 'success', result}));
+      } catch (e) {
+        pendingDetail?.release();
+        res.send(
+          JSON.stringify({
+            msg: 'error',
+            result: e instanceof Error ? e.message : String(e),
+          })
+        );
+      }
+    },
+    true
+  );
+
+  return api;
+};

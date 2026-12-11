@@ -4,7 +4,12 @@ const { createHash } = require("crypto");
 const { escapeInvisibleCharacters } = require("./terminalRpcSecurity");
 const { AUTHORIZATION_SCOPES } = require("./nativeAuthorization");
 const nativeSecurity = require("./security");
-const { AppEncryptionRequestDetails, GenericResponse } = require("verus-typescript-primitives");
+const {
+  AppEncryptionRequestDetails,
+  DataPacketRequestOrdinalVDXFObject,
+  GenericRequest,
+  GenericResponse,
+} = require("verus-typescript-primitives");
 
 const IRREVERSIBLE_AUTH_SETTING = "requireNativeAuthForIrreversibleActions";
 const MAIN_APPLICATION_ID = "VERUS_DESKTOP_MAIN";
@@ -118,12 +123,22 @@ const IRREVERSIBLE_ROUTE_SPECS = Object.freeze({
   "/native/sign_file": spec("Create a wallet-authority file signature", [
     "chainTicker", "address", "data", "cursig",
   ], { signingOnly: true }),
-  // Internal signing (sign_response, app encryption) calls api.native.sign_data directly.
+  // This route is only for the main window; the consent window signs data
+  // packet items through sign_data_packet instead.
   "/native/sign_data": spec("Create a wallet-authority data signature", [
     "chainTicker", "params",
   ], {
     signingOnly: true,
     detailFormat: "sign-data",
+    allowedCallerIds: [MAIN_APPLICATION_ID],
+    alwaysRestrictCaller: true,
+  }),
+  // The item is read from the request, so the prompt shows exactly what will be signed.
+  "/native/verusid/generic/sign_data_packet": spec("Sign a data packet item", [
+    "chainTicker", "address", "detailIndex", "objectIndex",
+  ], {
+    signingOnly: true,
+    detailFormat: "data-packet",
     allowedCallerIds: [MAIN_APPLICATION_ID, LOGIN_CONSENT_APPLICATION_ID],
     alwaysRestrictCaller: true,
   }),
@@ -420,6 +435,23 @@ const SHOWN_SIGN_DATA_PARAMS = new Set([
   "address", "message", "messagehex", "datahash", "encrypttoaddress",
 ]);
 
+const shownText = (text, maxChars = MAX_SHOWN_MESSAGE_CHARS) => text.length <= maxChars
+  ? text
+  : `${text.slice(0, maxChars)}... (first ${maxChars} of ${text.length} characters)`;
+
+// Bytes to sign, by size and SHA-256, and as text when they are plain text.
+const describeSignedBytes = (bytes, maxChars) => {
+  const text = bytes.toString("utf8");
+  const described = {
+    bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+  if (PRINTABLE_TEXT.test(text) && Buffer.from(text, "utf8").equals(bytes)) {
+    described.text = shownText(text, maxChars);
+  }
+  return described;
+};
+
 // messagehex is shown as text when it is plain text, and always by size and SHA-256, so the
 // prompt never needs the raw hex. Any other signdata parameter is named, and covered by the
 // payload fingerprint.
@@ -432,22 +464,15 @@ const formatSignDataDetails = (body, failOnTruncation) => {
     ["encryptToAddress", "encrypttoaddress"],
   ]);
 
-  const shownText = (text) => text.length <= MAX_SHOWN_MESSAGE_CHARS
-    ? text
-    : `${text.slice(0, MAX_SHOWN_MESSAGE_CHARS)}... (first ${MAX_SHOWN_MESSAGE_CHARS} of ${text.length} characters)`;
-
   if (typeof params.message === "string") summary.message = shownText(params.message);
   if (typeof params.messagehex === "string") {
     if (!/^(?:[0-9a-f]{2})*$/i.test(params.messagehex)) {
       throw new TypeError("signdata messagehex is not valid hex");
     }
-    const bytes = Buffer.from(params.messagehex, "hex");
-    const text = bytes.toString("utf8");
-    summary.messageBytes = bytes.length;
-    summary.messageSha256 = createHash("sha256").update(bytes).digest("hex");
-    if (PRINTABLE_TEXT.test(text) && Buffer.from(text, "utf8").equals(bytes)) {
-      summary.messageText = shownText(text);
-    }
+    const described = describeSignedBytes(Buffer.from(params.messagehex, "hex"));
+    summary.messageBytes = described.bytes;
+    summary.messageSha256 = described.sha256;
+    if (described.text != null) summary.messageText = described.text;
   }
 
   const otherParams = Object.keys(params).filter((key) => !SHOWN_SIGN_DATA_PARAMS.has(key));
@@ -460,6 +485,50 @@ const formatSignDataDetails = (body, failOnTruncation) => {
     maxDepth: 20,
     maxNodes: 10000,
   });
+};
+
+// Reads the item from the request the way the route does, so the prompt shows the one item or
+// statement that will be signed. A request that does not parse is refused before any prompt.
+const formatDataPacketDetails = (body, failOnTruncation) => {
+  const summary = addPresentFields({}, body, [
+    ["chainTicker", "chainTicker"],
+    ["signingIdentity", "address"],
+  ]);
+  if (typeof body.request === "string") {
+    if (!/^(?:[0-9a-f]{2})+$/i.test(body.request)) {
+      throw new TypeError("Generic request is not valid hex");
+    }
+    const request = new GenericRequest();
+    request.fromBuffer(Buffer.from(body.request, "hex"));
+    const detail = request.details[body.detailIndex];
+    if (!(detail instanceof DataPacketRequestOrdinalVDXFObject)) {
+      throw new TypeError("Data packet details not found at specified index");
+    }
+
+    // Items first, then statements, the order Verus Mobile signs them in.
+    const { signableObjects } = detail.data;
+    const statements = detail.data.statements ?? [];
+    const item = [...signableObjects, ...statements][body.objectIndex];
+    if (item == null) throw new TypeError("Data packet item not found at specified index");
+
+    summary.item = `${body.objectIndex + 1} of ${signableObjects.length + statements.length}`;
+    if (body.objectIndex >= signableObjects.length) {
+      summary.statement = shownText(item);
+    } else if (typeof item === "string") {
+      Object.assign(summary, describeSignedBytes(Buffer.from(item, "utf8")));
+    } else {
+      // A descriptor is signed serialized, so its size and hash are of those bytes.
+      if (item.label) summary.label = item.label;
+      if (item.mimeType) summary.mimeType = item.mimeType;
+      const data = describeSignedBytes(item.objectdata);
+      if (data.text != null) summary.dataText = data.text;
+      const { bytes, sha256 } = describeSignedBytes(item.toBuffer());
+      Object.assign(summary, { bytes, sha256 });
+    }
+  }
+  summary.canonicalPayloadFingerprint = createCanonicalPayloadFingerprint(body);
+
+  return formatActionDetails(summary, [], { failOnTruncation });
 };
 
 // Shows what the update changes. Content is listed by key, not value, so a large update still
@@ -604,6 +673,8 @@ const formatRouteActionDetails = (routeSpec, body, failOnTruncation) => {
       return formatIdentityUpdateDetails(body, failOnTruncation);
     case "sign-data":
       return formatSignDataDetails(body, failOnTruncation);
+    case "data-packet":
+      return formatDataPacketDetails(body, failOnTruncation);
     case "app-encryption":
       return formatAppEncryptionDetails(body, failOnTruncation);
     case "provisioning-request":

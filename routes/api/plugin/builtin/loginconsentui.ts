@@ -7,6 +7,7 @@ import {
   AppEncryptionRequestDetails,
   AppEncryptionRequestOrdinalVDXFObject,
   AppEncryptionResponseOrdinalVDXFObject,
+  DataPacketRequestOrdinalVDXFObject,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GENERIC_RESPONSE_DEEPLINK_VDXF_KEY,
   GenericRequest,
@@ -23,7 +24,6 @@ import {
   LoginConsentResponse,
   ProvisionIdentityDetailsOrdinalVDXFObject,
   ResponseURI,
-  VerusPayInvoiceDetails,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 
@@ -136,7 +136,7 @@ interface ProvisioningSession {
 }
 
 // The request details Desktop executes for the consent window, each at most once.
-type DetailKind = 'app-encryption' | 'identity-update' | 'invoice';
+type DetailKind = 'app-encryption' | 'identity-update' | 'invoice' | 'data-packet';
 
 interface PendingEntry {
   fingerprint: string;
@@ -901,10 +901,15 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
 
   // A request detail the consent window may have Desktop execute, as kind:hex. Both the request
   // and the route turn the detail into JSON and back the same way, so they compare equal.
-  // An invoice is bound by its bytes, since the pay route reads it from the request itself.
+  // An invoice is bound by its bytes, since its route reads it from the request. A data packet is
+  // bound once per item and statement, each signed with its own approval.
   const detailKey = (kind: DetailKind, json: unknown): string => {
     if (kind === 'invoice') {
-      return `invoice:${(json as VerusPayInvoiceDetails).toBuffer().toString('hex')}`;
+      return `${kind}:${(json as {toBuffer(): Buffer}).toBuffer().toString('hex')}`;
+    }
+    if (kind === 'data-packet') {
+      const {packet, objectIndex} = json as {packet: {toBuffer(): Buffer}; objectIndex: number};
+      return `${kind}:${packet.toBuffer().toString('hex')}:${objectIndex}`;
     }
 
     const detail =
@@ -926,6 +931,12 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
       }
       if (detail instanceof VerusPayInvoiceDetailsOrdinalVDXFObject) {
         return [detailKey('invoice', detail.data)];
+      }
+      if (detail instanceof DataPacketRequestOrdinalVDXFObject) {
+        const count = detail.data.signableObjects.length + (detail.data.statements ?? []).length;
+        return Array.from({length: count}, (_, objectIndex) =>
+          detailKey('data-packet', {packet: detail.data, objectIndex})
+        );
       }
       return [];
     });

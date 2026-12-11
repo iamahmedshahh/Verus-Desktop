@@ -29,6 +29,7 @@ module.exports = api => {
   require('./generic/createSpendableKey').default(api);
   require('./generic/fundSpendableKey').default(api);
   require('./generic/payVerusPayInvoice').default(api);
+  require('./generic/signDataPacket').default(api);
 
   return api;
 };
