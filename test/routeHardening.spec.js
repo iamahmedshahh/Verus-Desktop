@@ -1,7 +1,5 @@
 "use strict";
 
-// The PR #310 hardening of the native routes (patches 2 and 3): routes that must stay internal,
-// what the approval prompts show, who may call what, and what reaches the logs.
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const BN = require("bn.js");
@@ -375,6 +373,7 @@ describe("approval prompts show what is approved", function () {
 describe("who may call the protected routes", function () {
   const routes = [
     "/native/sign_data",
+    "/native/verusid/generic/sign_data_packet",
     "/native/verusid/generic/sign_generic_response",
     "/native/verusid/generic/claim_spendable_key",
     "/native/verusid/generic/execute_app_encryption_request",

@@ -3,6 +3,7 @@ const { describe, it } = require("node:test");
 const {
   LOGIN_CONSENT_ID_PROVISIONING_WEBHOOK_VDXF_KEY,
   LOGIN_CONSENT_REDIRECT_VDXF_KEY,
+  LOGIN_CONSENT_REQUEST_VDXF_KEY,
   LOGIN_CONSENT_WEBHOOK_VDXF_KEY,
   LoginConsentProvisioningRequest,
   LoginConsentRequest,
@@ -464,8 +465,8 @@ describe("login consent callback security", function () {
       assert.strictEqual(handlers.get(submitRoute).forceEncryption, true);
       assert.strictEqual(handlers.get(statusRoute).forceEncryption, true);
 
-      api.loginConsentUi.request(
-        provisioningLoginRequest(),
+      api.loginConsentUi.deeplink(
+        { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: provisioningLoginRequest() },
         { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
       );
       const capability = pushedMessage.data.provisioning_capability;
@@ -695,8 +696,8 @@ describe("login consent callback security", function () {
       });
 
       await assert.rejects(
-        api.loginConsentUi.request(
-          provisioningLoginRequest().toJson(),
+        api.loginConsentUi.deeplink(
+          { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: provisioningLoginRequest().toJson() },
           { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
         ),
         /failed to start/
@@ -718,8 +719,8 @@ describe("login consent callback security", function () {
       });
 
       await assert.rejects(
-        api.loginConsentUi.request(
-          { challenge: { redirect_uris: [] } },
+        api.loginConsentUi.deeplink(
+          { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: { challenge: { redirect_uris: [] } } },
           { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
         )
       );
@@ -776,10 +777,11 @@ describe("login consent callback security", function () {
         startPlugin(id, builtin, onResult) {
           assert.strictEqual(builtin, true);
           Promise.resolve(onResult({
+            type: "v1",
             response: { approved: true },
             redirect: {
               uri: "https://attacker.example/collect",
-              vdxfkey: WEBHOOK_KEY,
+              type: WEBHOOK_KEY,
             },
           })).catch(() => {});
         },
@@ -800,8 +802,8 @@ describe("login consent callback security", function () {
       }];
 
       await assert.rejects(
-        api.loginConsentUi.request(
-          request,
+        api.loginConsentUi.deeplink(
+          { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: request },
           { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
         ),
         /not present in the original request/
@@ -815,10 +817,11 @@ describe("login consent callback security", function () {
         setPost() {},
         startPlugin(id, builtin, onResult) {
           Promise.resolve(onResult({
+            type: "v1",
             response: { approved: true },
             redirect: {
               uri: "https://callback.example.com/consent",
-              vdxfkey: WEBHOOK_KEY,
+              type: WEBHOOK_KEY,
             },
           })).catch(() => {});
         },
@@ -838,8 +841,8 @@ describe("login consent callback security", function () {
         vdxfkey: WEBHOOK_KEY,
       }];
 
-      const response = await api.loginConsentUi.request(
-        request,
+      const response = await api.loginConsentUi.deeplink(
+        { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: request },
         { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
       );
 

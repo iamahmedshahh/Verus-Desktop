@@ -10,6 +10,7 @@ import {
   IdentityResult,
   satsToCoins,
   unwrapRpc,
+  OperationFailedError,
   waitForOperationTxid,
 } from './daemonHelpers';
 import {
@@ -243,8 +244,20 @@ export const broadcastGiftCardFunding = async (
   try {
     if (outputs.length > 0) {
       const opid = await api.native.sendcurrency(ROOT_SYSTEM_NAME, source, outputs);
+      let txid: string;
 
-      results.push({type: 'currency', txid: await waitForOperationTxid(api, opid), identity: null});
+      try {
+        txid = await waitForOperationTxid(api, opid);
+      } catch (e) {
+        // A failed operation sent nothing. Otherwise the funds may be on their way, so the error
+        // names the operation to check instead of inviting a retry that would send them again.
+        if (e instanceof OperationFailedError) throw e;
+        throw new Error(
+          `The gift card funds were sent but are not confirmed yet (operation ${opid}). ` +
+            'Wait and Check it before funding the card again.'
+        );
+      }
+      results.push({type: 'currency', txid, identity: null});
     }
 
     for (const {identityAddress, fullyQualifiedName, identity} of plan.identities) {

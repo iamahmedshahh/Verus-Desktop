@@ -5,6 +5,10 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  fresh@<0.5.2: 0.5.2
+  json-schema@<0.4.0: 0.4.0
+  path-parse@<1.0.7: 1.0.7
+  tiny-secp256k1@<1.1.7: 1.1.7
   ajv: 6.15.0
   ansi-regex: 5.0.1
   async: 2.6.4

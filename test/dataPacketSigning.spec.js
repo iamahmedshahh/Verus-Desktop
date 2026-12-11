@@ -10,6 +10,7 @@ const {
   DataPacketRequestOrdinalVDXFObject,
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GenericRequest,
+  GenericResponse,
 } = require("verus-typescript-primitives");
 const { createApiAuthorizationRequest } = require("../routes/api/native/irreversibleActionPolicy");
 
@@ -45,6 +46,7 @@ const requestHex = (...packets) =>
 const openPacket = async (request) => {
   const handlers = new Map();
   const signed = [];
+  let onComplete;
   const window = {
     id: 3,
     isDestroyed: () => false,
@@ -58,7 +60,8 @@ const openPacket = async (request) => {
     setPost(route, handler) {
       handlers.set(route, handler);
     },
-    startPlugin(id, builtin, onComplete, onFinishLoad) {
+    startPlugin(id, builtin, onResult, onFinishLoad) {
+      onComplete = onResult;
       onFinishLoad(window);
     },
     native: {
@@ -75,12 +78,11 @@ const openPacket = async (request) => {
   });
   require("../routes/api/native/verusid/generic/signDataPacket").default(api);
 
-  api.loginConsentUi
-    .deeplink(
-      { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request },
-      { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
-    )
-    .catch(() => {});
+  const delivered = api.loginConsentUi.deeplink(
+    { id: GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid, data: request },
+    { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
+  );
+  delivered.catch(() => {});
   await new Promise((resolve) => setImmediate(resolve));
 
   const sign = async (objectIndex, signedRequest = request, detailIndex = 0) => {
@@ -101,7 +103,16 @@ const openPacket = async (request) => {
     return sent;
   };
 
-  return { sign, signed };
+  // An answer to the request, as the consent window would send it back to Desktop.
+  const parsedRequest = new GenericRequest();
+  parsedRequest.fromBuffer(Buffer.from(request, "hex"));
+  const answer = (text) =>
+    new GenericResponse({
+      requestHash: parsedRequest.getRawDataSha256(),
+      details: [new DataPacketRequestOrdinalVDXFObject({ data: packet(text) })],
+    }).toBuffer().toString("hex");
+
+  return { api, sign, signed, delivered, answer, finish: (data) => onComplete(data) };
 };
 
 describe("data packet signing", function () {
@@ -170,5 +181,25 @@ describe("data packet signing", function () {
       }),
       /restricted to the main application/
     );
+  });
+});
+
+describe("generic response delivery", function () {
+  it("refuses a response Desktop did not sign for the request", async function () {
+    const { api, delivered, answer, finish } = await openPacket(requestHex(packet("hello")));
+    const signedAnswer = answer("hello");
+
+    api.loginConsentUi.beginPendingGenericResponse(signedAnswer).consume(signedAnswer);
+    await finish({ type: "v2", response: answer("something else"), uris: [] });
+    await assert.rejects(delivered, /only delivers the response it signed/);
+  });
+
+  it("delivers the response Desktop signed", async function () {
+    const { api, delivered, answer, finish } = await openPacket(requestHex(packet("hello")));
+    const signedAnswer = answer("hello");
+
+    api.loginConsentUi.beginPendingGenericResponse(signedAnswer).consume(signedAnswer);
+    await finish({ type: "v2", response: signedAnswer, uris: [] });
+    assert.equal(await delivered, signedAnswer);
   });
 });

@@ -10,6 +10,8 @@ const {
   GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   GenericRequest,
   IdentityUpdateRequestDetails,
+  LOGIN_CONSENT_REQUEST_VDXF_KEY,
+  LoginConsentRequest,
   IdentityUpdateRequestOrdinalVDXFObject,
   SaplingPaymentAddress,
 } = require("verus-typescript-primitives");
@@ -138,5 +140,41 @@ describe("execute routes only run details of the focused request", function () {
 
     assert.strictEqual(plain.api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), false);
     assert.strictEqual(sealed.api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), true);
+  });
+
+  it("gives a v1 login window no saved credentials, since it can't ask for encryption", async function () {
+    const api = {
+      native: { verusid: { login: {}, provision: {} } },
+      log() {},
+      setPost() {},
+      startPlugin(id, builtin, onComplete, onFinishLoad) {
+        onFinishLoad({
+          id: 8,
+          isDestroyed: () => false,
+          isVisible: () => true,
+          isFocused: () => true,
+          once() {},
+          webContents: { isDestroyed: () => false, send() {} },
+        });
+      },
+    };
+    require("../routes/api/plugin/builtin/loginconsentui")(api, {
+      httpClient: { async post() {} },
+      shell: { async openExternal() {} },
+    });
+    const login = new LoginConsentRequest({
+      system_id: "i5w5MuNik5NtLcYmNzcvaoixooEebB6MGV",
+      signing_id: REQUEST_ID,
+      challenge: { challenge_id: REQUEST_ID, requested_access: [], created_at: 1664382484 },
+    });
+    api.loginConsentUi
+      .deeplink(
+        { id: LOGIN_CONSENT_REQUEST_VDXF_KEY.vdxfid, data: login },
+        { id: "VERUS_DESKTOP_MAIN", search_builtin: true }
+      )
+      .catch(() => {});
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.strictEqual(api.loginConsentUi.hasPendingCredentialScope(REQUEST_ID), false);
   });
 });

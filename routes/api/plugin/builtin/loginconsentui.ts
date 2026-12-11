@@ -142,6 +142,8 @@ interface PendingEntry {
   fingerprint: string;
   requestHash?: string;
   responseSigned?: boolean;
+  // v2: the response Desktop signed for this window, the only one it delivers.
+  signedResponse?: string;
   // Whose credentials the window may read: the app the request is from.
   credentialScope?: string | null;
   // The request's app encryption and identity update details, each executable once.
@@ -710,17 +712,17 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     }
   };
 
-  // The consent window may only read the credentials of the app its focused request is from.
-  // A v2 window must also be one whose answer Desktop only delivers encrypted, so credentials
-  // it reads can only leave sealed to the app. The consent client refuses credential requests
-  // without encryptResponseToAddress; this holds even for a window that skipped that check.
+  // The consent window may only read the credentials of the app its focused request is from, and
+  // only for a v2 request whose answer Desktop delivers encrypted, so credentials can only leave
+  // sealed to the app. A v1 login has no way to ask for encryption, so it gets none.
   api.loginConsentUi.hasPendingCredentialScope = (scope: string): boolean =>
     typeof scope === 'string' &&
     matchingEntries(
       entry =>
         entry.credentialScope != null &&
         entry.credentialScope === scope &&
-        (entry.requestHash == null || entry.requiresEncryptedDetails === true)
+        entry.requestHash != null &&
+        entry.requiresEncryptedDetails === true
     ).length > 0;
 
   // The consent window may only have Desktop execute a detail of its own focused request, once.
@@ -784,7 +786,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
     entry.claimId = claimId;
     let finished = false;
     return Object.freeze({
-      consume() {
+      consume(signedResponse?: string) {
         if (finished) return;
         finished = true;
         const current = pendingRequests.get(windowId);
@@ -794,6 +796,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
           return;
         }
         current.responseSigned = true;
+        current.signedResponse = signedResponse;
         current.inFlight = false;
         delete current.claimId;
       },
@@ -1109,6 +1112,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
         // exception and leave the caller waiting forever.
         const snapshot = snapshotDeeplinkRequest(deeplink);
         let pendingWindowId: number | null = null;
+        let pendingEntry: PendingEntry | null = null;
 
         const pluginStart = api.startPlugin(
           ReservedPluginTypes.VERUS_LOGIN_CONSENT_UI,
@@ -1130,6 +1134,13 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
               if (data.type === 'v2') {
                 if (snapshot.version !== 'v2') {
                   throw new Error('Login consent result does not match the original request');
+                }
+                // Only the response sign_generic_response signed, after its prompt, leaves Desktop.
+                if (
+                  pendingEntry?.signedResponse == null ||
+                  pendingEntry.signedResponse !== data.response
+                ) {
+                  throw new Error('Desktop only delivers the response it signed for this request');
                 }
                 const uris = bindResponseUrisToRequest(data.uris, snapshot.responseUris);
                 assertGenericResponseCanLeave(data.response, snapshot.requiresEncryptedDetails);
@@ -1168,7 +1179,7 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
             // sign_response and sign_generic_response need a matching focused window.
             // A v2: fingerprint never matches a v1 response, and only a v2 entry has a
             // requestHash for a generic response to match.
-            pendingRequests.set(pluginWindow.id, {
+            pendingEntry = {
               fingerprint: snapshot.fingerprint,
               requestHash: snapshot.version === 'v2' ? snapshot.requestHash : undefined,
               credentialScope: snapshot.credentialScope,
@@ -1178,7 +1189,8 @@ export = (api: any, dependencies: LoginConsentUiDependencies = {}) => {
               inFlight: false,
               window: pluginWindow,
               provisioning,
-            });
+            };
+            pendingRequests.set(pluginWindow.id, pendingEntry);
             if (typeof pluginWindow.once === 'function') {
               pluginWindow.once('closed', () => pendingRequests.delete(pluginWindow.id));
             }

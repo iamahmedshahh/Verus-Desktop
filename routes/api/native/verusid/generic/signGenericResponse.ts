@@ -43,11 +43,12 @@ export default (api: any) => {
         chainTicker,
         genericResponse
       );
-      if (pendingClaim != null) pendingClaim.consume();
+      const signedHex = signedResponse.toBuffer().toString('hex');
+      if (pendingClaim != null) pendingClaim.consume(signedHex);
       res.send(
         JSON.stringify({
           msg: 'success',
-          result: signedResponse.toBuffer().toString('hex'),
+          result: signedHex,
         })
       );
     } catch (e) {

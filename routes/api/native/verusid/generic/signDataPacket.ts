@@ -44,10 +44,12 @@ export default (api: any) => {
     const bytes = getDataPacketObjects(details)[objectIndex];
     if (bytes == null) throw new Error('Data packet item not found at specified index');
 
-    const result = await api.native.sign_data(chainTicker, {
-      address,
-      messagehex: bytes.toString('hex'),
-    });
+    // The item may be private, so it stays out of Desktop's log.
+    const result = await api.native.sign_data(
+      chainTicker,
+      {address, messagehex: bytes.toString('hex')},
+      {redactLogs: true}
+    );
     return result.signaturedata;
   };
 

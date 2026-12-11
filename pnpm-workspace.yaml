@@ -19,6 +19,11 @@ minimumReleaseAge: 10080 # 7 days
 # Resolutions ported over from yarn. Some have been updated to newer safe versions since they
 # were pinned to now unsafe ones. Keep these in step with upstream's yarn resolutions.
 overrides:
+  # Upstream's yarn pins, applied only to versions older than them, so nothing is downgraded.
+  'fresh@<0.5.2': 0.5.2
+  'json-schema@<0.4.0': 0.4.0
+  'path-parse@<1.0.7': 1.0.7
+  'tiny-secp256k1@<1.1.7': 1.1.7
   ajv: 6.15.0
   ansi-regex: 5.0.1
   async: 2.6.4
@@ -47,7 +52,7 @@ overrides:
   normalize-url: 4.5.1
   pbkdf2: 3.1.3
   qs: 6.15.2
-  # Like upstream's yarn resolutions, only these two get secp256k1 3.8.1. BridgeKeeper's web3
+  # Like upstream's yarn resolutions, only these 3 get secp256k1 3.8.1. BridgeKeeper's web3
   # (ethereum-cryptography) needs secp256k1 4 to sign Ethereum transactions.
   '@bitgo/utxo-lib>secp256k1': 3.8.1
   'bitcoinjs-message>secp256k1': 3.8.1
