@@ -150,6 +150,20 @@ async function installDesktopFile(squashRoot, appImage) {
   return {content: desktopFileContent, path: desktopFile};
 }
 
+// The AppImage the integration was last made for: its path, size and modification time, which
+// change when it moves or a new version replaces it, plus the network and the desktop file made.
+async function appImageIdentity(appImage) {
+  const {size, mtimeMs} = await fs.stat(appImage);
+  return {appImage, size, mtimeMs, testnet: IS_TESTNET};
+}
+
+const sameAppImage = (a, b) =>
+  a != null &&
+  a.appImage === b.appImage &&
+  a.size === b.size &&
+  a.mtimeMs === b.mtimeMs &&
+  a.testnet === b.testnet;
+
 async function registerDesktopFile(desktopFileName, desktopFileContent) {
   const appsDir = path.dirname(desktopFileName);
 
@@ -200,13 +214,27 @@ async function registerDesktopFile(desktopFileName, desktopFileContent) {
 module.exports = api => {
   api.installLinuxDeeplinkIntegration = async () => {
     if (process.platform !== 'linux') return;
-
+    
     // Always run the integration so that if the appimage moves or a new version is being used,
     // the user will always have a working integration.
     const appImage = process.env.APPIMAGE;
 
     // Skip it if not running from an AppImage.
     if (!appImage || !(await fs.pathExists(appImage))) {
+      return;
+    }
+
+    // redone when the AppImage moved or changed, or its desktop file is gone. That still gives
+    // the user a working integration after a move or a new version.
+    const markerFile = path.join(api.paths.agamaDir, 'deeplinkIntegration.json');
+    const current = await appImageIdentity(appImage);
+    const previous = await fs.readJson(markerFile).catch(() => null);
+
+    if (
+      sameAppImage(previous, current) &&
+      typeof previous.desktopFile === 'string' &&
+      (await fs.pathExists(previous.desktopFile))
+    ) {
       return;
     }
 
@@ -217,6 +245,11 @@ module.exports = api => {
       await installIcons(squashRoot);
       const desktopFileResult = await installDesktopFile(squashRoot, appImage);
       await registerDesktopFile(desktopFileResult.path, desktopFileResult.content);
+      await fs.writeJson(
+        markerFile,
+        {...current, desktopFile: desktopFileResult.path},
+        {mode: 0o600}
+      );
     } finally {
       await fs.remove(tmpBase);
     }
